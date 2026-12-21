@@ -138,6 +138,55 @@ RISK_SCENARIOS = {
     "recovery-after-high-water": {"river": f"{SIM_DIR}/river_recession.csv",
                                   "weather": f"{SIM_WEATHER}/easing_after_event.json"},
 }
+SIMULATED_DEMO_SCENARIOS = {
+    "stable-low-rainfall": {
+        "description": "Stable river level with light rainfall.",
+        "river": RISK_SCENARIOS["low-rain-valid-river"]["river"],
+        "weather": RISK_SCENARIOS["low-rain-valid-river"]["weather"],
+    },
+    "slowly-rising-river": {
+        "description": "River rising below the TEST warning level.",
+        "river": RISK_SCENARIOS["rising-river-increasing-rain"]["river"],
+        "weather": RISK_SCENARIOS["rising-river-increasing-rain"]["weather"],
+    },
+    "rapidly-rising-river": {
+        "description": "River rising rapidly through the TEST warning level.",
+        "river": f"{SIM_DIR}/river_rapid_rise.csv",
+        "weather": f"{SIM_WEATHER}/heavy_rain_intensifying.json",
+    },
+    "heavy-rainfall-delayed-response": {
+        "description": "Heavy forecast rainfall while the river remains low and stable.",
+        "river": RISK_SCENARIOS["heavy-forecast-stable-river"]["river"],
+        "weather": RISK_SCENARIOS["heavy-forecast-stable-river"]["weather"],
+    },
+    "above-test-warning-level": {
+        "description": "River above the TEST warning level and below the danger level.",
+        "river": "data/river_levels_simulated.csv",
+        "weather": f"{SIM_WEATHER}/light_rain.json",
+    },
+    "above-test-danger-level": {
+        "description": "River above the TEST danger level.",
+        "river": RISK_SCENARIOS["simulated-high-risk"]["river"],
+        "weather": RISK_SCENARIOS["simulated-high-risk"]["weather"],
+    },
+    "stale-river-evidence": {
+        "description": "River evidence is stale at the scenario evaluation time.",
+        **RISK_SCENARIOS["stale-river"],
+    },
+    "missing-weather-evidence": {
+        "description": "Valid river evidence with weather evidence unavailable.",
+        **RISK_SCENARIOS["missing-weather"],
+    },
+    "conflicting-evidence": {
+        "description": "Independent sources disagree on the current river level.",
+        **RISK_SCENARIOS["conflicting-evidence"],
+    },
+    "receding-river-recovery": {
+        "description": "River level is falling after a high-water event.",
+        **RISK_SCENARIOS["recovery-after-high-water"],
+    },
+}
+SIMULATED_DEMO_SCENARIO_NAMES = tuple(SIMULATED_DEMO_SCENARIOS)
 DEFAULT_CAPABILITIES = ("read_river", "request_evidence_reverification", "prepare_advisory",
                         "propose_evacuation_plan", "request_human_emergency_authorization")
 DEFAULT_AUDIT_PATH = "outputs/audit/river_workflow_audit.jsonl"
@@ -675,9 +724,13 @@ def run_risk_scenario(
     The service config is copied with the scenario's simulated river file and
     the TEST thresholds for the simulated station; the original is unchanged.
     """
-    if scenario not in RISK_SCENARIOS:
-        raise ValueError(f"risk scenario must be one of {', '.join(RISK_SCENARIOS)}")
-    spec = RISK_SCENARIOS[scenario]
+    if scenario in RISK_SCENARIOS:
+        spec = RISK_SCENARIOS[scenario]
+    elif scenario in SIMULATED_DEMO_SCENARIOS:
+        spec = SIMULATED_DEMO_SCENARIOS[scenario]
+    else:
+        allowed = (*RISK_SCENARIOS, *SIMULATED_DEMO_SCENARIOS)
+        raise ValueError(f"risk scenario must be one of {', '.join(allowed)}")
     config = json.loads(json.dumps(service.config))
     config["simulated"] = {**(config.get("simulated") or {}), "path": spec["river"],
                            "cross_check_paths": []}

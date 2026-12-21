@@ -2,7 +2,7 @@
 
     python -m src.river_api --port 8765
 
-Endpoints (GET only, JSON responses):
+Endpoints return JSON. POST supports isolated demo runs and authenticated loopback manual gauge batches.
     /health                         -> {"status": "ok", "schema_version": ...}
     /river/evidence?mode=auto       -> full evidence dict (see src.river_service)
     /river/evidence?mode=historical&as_of=2025-12-30T06:00:00%2B05:30
@@ -14,8 +14,11 @@ cache age is reported in the X-Evidence-Cache-Age header and the response.
 """
 
 from __future__ import annotations
+from src.river_sources import cache_still_valid
 
 import argparse
+import os
+import secrets
 import json
 import sys
 import threading
@@ -53,7 +56,7 @@ class EvidenceProvider:
             if cacheable and mode in self._cache:
                 stored_at, evidence = self._cache[mode]
                 age = self.monotonic() - stored_at
-                if age < self.cache_seconds:
+                if age < self.cache_seconds and cache_still_valid(evidence,age):
                     return evidence, age
             evidence = self.service.get_evidence(mode=mode, as_of=as_of)
             if cacheable:
@@ -63,6 +66,7 @@ class EvidenceProvider:
 
 DEFAULT_REQUEST_TIMEOUT = 10.0  # seconds
 MAX_DISCARD_BYTES = 64 * 1024
+MAX_JSON_BODY_BYTES = 8 * 1024
 
 
 ENDPOINTS = [
@@ -74,8 +78,12 @@ ENDPOINTS = [
     "GET /dashboard?mode=simulated_live&scenario=stable|slowly-rising|rapidly-rising|falling"
     "&state=NORMAL|ALERT|EMERGENCY|RECOVERY",
     "GET /dashboard/analysis   (historical CWC analysis + forecast validation)",
+    "GET /dashboard/historical-forecast[?origin=ISO] (independent test-period LSTM inference)",
+    "POST /dashboard/manual-gauge (authenticated local gauge batch)",
     "GET /dashboard/scenarios",
     "GET /dashboard/sequence?name=flood-cycle|short-rise",
+    "GET /dashboard/simulated-demo/scenarios",
+    "POST /dashboard/simulated-demo/run  (scenario, start_state)",
 ]
 
 
@@ -105,7 +113,7 @@ def make_handler(provider: EvidenceProvider,
             if parts.path == "/health":
                 return self._send(200, {"status": "ok", "schema_version": SCHEMA_VERSION})
             if parts.path == "/":
-                return self._send(200, {"service": "River evidence API (read-only)",
+                return self._send(200, {"service": "River evidence API",
                                         "schema_version": SCHEMA_VERSION,
                                         "endpoints": ENDPOINTS
                                         if dashboard is not None else ENDPOINTS[:3]})
@@ -143,7 +151,10 @@ def make_handler(provider: EvidenceProvider,
             """Read-only dashboard routes. Only whitelisted query keys are accepted."""
             allowed = {"/dashboard": {"mode", "scenario", "state"},
                        "/dashboard/scenarios": set(), "/dashboard/sequence": {"name"},
-                       "/dashboard/analysis": set()}
+                       "/dashboard/analysis": set(),
+                       "/dashboard/weather-level": set(),
+                       "/dashboard/historical-forecast": {"origin"},
+                       "/dashboard/simulated-demo/scenarios": set()}
             if path not in allowed:
                 return self._send(404, {"error": "not found", "path": path})
             unknown = sorted(set(query) - allowed[path])
@@ -153,9 +164,16 @@ def make_handler(provider: EvidenceProvider,
             try:
                 if path == "/dashboard/scenarios":
                     return self._send(200, dashboard.scenarios())
+                if path == "/dashboard/simulated-demo/scenarios":
+                    return self._send(200, dashboard.simulated_demo_scenarios())
+                if path == "/dashboard/weather-level":
+                    from src.weather_level_service import weather_report
+                    return self._send(200, weather_report())
                 if path == "/dashboard/analysis":
                     doc = dashboard.analysis()
                     return self._send(500 if doc.get("error") else 200, doc)
+                if path == "/dashboard/historical-forecast":
+                    return self._send(200, dashboard.historical_forecast(query.get("origin")))
                 if path == "/dashboard/sequence":
                     doc, age = dashboard.sequence(query.get("name", "flood-cycle"))
                 else:
@@ -190,8 +208,60 @@ def make_handler(provider: EvidenceProvider,
             self.close_connection = True
 
         def do_POST(self) -> None:  # noqa: N802
-            self._discard_body()
-            self._send(405, {"error": "read-only API"})
+            parts = urlsplit(self.path)
+            manual = parts.path == "/dashboard/manual-gauge"
+            if manual:
+                token = os.environ.get("GAUGE_TOKEN","")
+                auth = self.headers.get("Authorization","")
+                if (self.client_address[0] not in ("127.0.0.1","::1") or len(token)<32
+                        or not secrets.compare_digest(auth.encode(),("Bearer "+token).encode())):
+                    self._discard_body()
+                    return self._send(403, {"error":"Local gauge authentication required"})
+            if (not manual and parts.path != "/dashboard/simulated-demo/run") or dashboard is None:
+                self._discard_body()
+                return self._send(405, {"error": "read-only API"})
+
+            try:
+                length = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                self._discard_body()
+                return self._send(400, {"error": "Content-Length must be a valid integer."})
+            if length < 1:
+                return self._send(400, {"error": "A JSON request body is required."})
+            if length > MAX_JSON_BODY_BYTES:
+                self._discard_body()
+                return self._send(413, {"error": "JSON request body is too large."})
+            if self.headers.get_content_type() != "application/json":
+                self._discard_body()
+                return self._send(415, {"error": "Content-Type must be application/json."})
+
+            try:
+                raw = self.rfile.read(length)
+                if len(raw) != length:
+                    return self._send(400, {"error": "Request body was incomplete."})
+                body = json.loads(raw.decode("utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                return self._send(400, {"error": "Request body must be valid UTF-8 JSON."})
+            if parts.query:
+                return self._send(400, {"error": "Query parameters are not accepted."})
+            if manual:
+                from src.manual_gauge import evaluate_batch
+                try:
+                    return self._send(200,evaluate_batch(dashboard,body))
+                except ValueError as exc:
+                    return self._send(400,{"error":str(exc)})
+            if not isinstance(body, dict) or set(body) != {"scenario", "start_state"} \
+                    or not isinstance(body.get("scenario"), str) \
+                    or not isinstance(body.get("start_state"), str):
+                return self._send(400, {"error": "Body must contain scenario and start_state."})
+            try:
+                doc = dashboard.run_simulated_demo(body["scenario"], body["start_state"])
+            except ValueError as exc:
+                return self._send(400, {"error": str(exc)})
+            except Exception as exc:
+                return self._send(500, {"error": f"internal error: {type(exc).__name__}",
+                                        "status": "DATA_UNAVAILABLE"})
+            return self._send(500 if doc.get("error") else 200, doc)
 
     Handler.timeout = request_timeout  # socket timeout: a stalled client cannot pin a thread
     return Handler

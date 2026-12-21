@@ -30,7 +30,9 @@ Safety:
 """
 
 from __future__ import annotations
+from src.river_sources import cache_still_valid
 
+import copy
 import re
 import threading
 import time
@@ -43,7 +45,12 @@ from src.disaster_state_manager import SEQUENCES, STATES, load_state_record, run
 from src.hydro_analysis import analysis_document, load_analysis_inputs
 from src.river_forecast import MAX_INPUT_AGE_HOURS, MODEL_LABEL, evaluate, forecast_now, public
 from src.risk_assessment import WEATHER_SIMULATED_SOURCE_TYPE
-from src.river_agent_workflow import RISK_SCENARIOS, run_risk_scenario, run_river_workflow
+from src.river_agent_workflow import (
+    RISK_SCENARIOS,
+    SIMULATED_DEMO_SCENARIOS,
+    run_risk_scenario,
+    run_river_workflow,
+)
 from src.river_monitoring_agent import apply_quality_control, load_observations, parse_timestamp
 from src.river_service import RiverEvidenceService
 from src.river_simulation import LIVE_LABEL, SCENARIOS as LIVE_SCENARIOS, SimulationRegistry
@@ -331,6 +338,7 @@ def state_block(result: dict[str, Any], persisted: dict[str, Any] | None, basis:
             "problem": record_problem,
         },
         "state_used_for_capability_checks": result.get("disaster_state"),
+        "display_state": (persisted or {}).get("state", "UNVERIFIED") if basis.startswith(("NO_RECORD", "INVALID_RECORD")) else result.get("disaster_state"),
         "state_basis": basis,
         "evaluation": {k: se.get(k) for k in (
             "outcome", "scope", "current_state", "proposed_state", "resulting_state",
@@ -412,15 +420,25 @@ class DashboardService:
                  cache_seconds: float = 300.0,
                  monotonic: Callable[[], float] = time.monotonic,
                  simulation_config: dict[str, Any] | None = None,
-                 analysis_loader: Callable[[], dict[str, Any]] | None = None):
+                 analysis_loader: Callable[[], dict[str, Any]] | None = None,
+                 simulated_demo_audit_path: str | Path | None =
+                 "outputs/audit/simulated_demo_workflow_audit.jsonl",
+                 simulated_demo_service_audit_path: str | Path | None =
+                 "outputs/audit/simulated_demo_river_audit.jsonl"):
         self.service = service
         self.state_file = service.resolve_path(state_file) if state_file else None
         self.audit_path = service.resolve_path(audit_path) if audit_path else None
+        self.simulated_demo_audit_path = (
+            service.resolve_path(simulated_demo_audit_path) if simulated_demo_audit_path else None)
+        self.simulated_demo_service_audit_path = (
+            service.resolve_path(simulated_demo_service_audit_path)
+            if simulated_demo_service_audit_path else None)
         self.weather_fetcher = weather_fetcher or (lambda: WeatherAgent(past_days=1).run())
         self.cache_seconds = cache_seconds
         self.monotonic = monotonic
         self._cache: dict[tuple, tuple[float, dict[str, Any]]] = {}
         self._lock = threading.Lock()  # one computation at a time: no duplicate fetches
+        self._simulated_demo_lock = threading.Lock()
         self.simulation_config = simulation_config
         self._simulations: SimulationRegistry | None = None  # created on first use
         self._live_docs: dict[tuple, tuple[float, dict[str, Any]]] = {}
@@ -452,6 +470,51 @@ class DashboardService:
                               for k in SEQUENCES],
                 "start_states": list(STATES), "data_label": SIMULATED_LABEL,
                 "live_simulation": live}
+
+    def simulated_demo_scenarios(self) -> dict[str, Any]:
+        return {
+            "scenarios": [{"name": name, "description": spec["description"]}
+                          for name, spec in SIMULATED_DEMO_SCENARIOS.items()],
+            "start_states": list(STATES),
+            "data_label": SIMULATED_LABEL,
+        }
+
+    def run_simulated_demo(self, scenario: str, state: str) -> dict[str, Any]:
+        """Run one uncached simulated-demo workflow in isolated state and audit contexts."""
+        if scenario not in SIMULATED_DEMO_SCENARIOS:
+            raise ValueError(f"scenario must be one of {', '.join(SIMULATED_DEMO_SCENARIOS)}")
+        if state not in STATES:
+            raise ValueError(f"state must be one of {', '.join(STATES)}")
+
+        with self._simulated_demo_lock:
+            doc = self._base("simulated", True)
+            doc.update(
+                scenario=scenario,
+                scenario_description=SIMULATED_DEMO_SCENARIOS[scenario]["description"],
+                start_state=state,
+                execution_context={
+                    "kind": "SIMULATED_DEMO",
+                    "state_record_scope": "simulated",
+                    "state_record_persisted": False,
+                },
+            )
+            audit = RecordingAuditLog(self.simulated_demo_audit_path, clock=self.service.clock,
+                                     component="simulated-demo")
+            try:
+                config = copy.deepcopy(self.service.config)
+                config.setdefault("outputs", {})["audit_log"] = (
+                    str(self.simulated_demo_service_audit_path)
+                    if self.simulated_demo_service_audit_path else None)
+                demo_service = RiverEvidenceService(
+                    config, base_dir=self.service.base_dir, sleep=self.service.sleep,
+                    clock=self.service.clock)
+                result = run_risk_scenario(
+                    scenario, demo_service, audit, disaster_state=state, include_evidence=True)
+                doc.update(self._assemble(result, audit, None, "SIMULATED_DEMO_START_STATE", None))
+                doc.update(run_id=result.get("run_id"), decision_id=result.get("decision_id"))
+            except Exception as exc:
+                doc["error"] = f"Simulated demo could not be run ({type(exc).__name__}): {exc}"
+            return sanitize(doc, self.service.base_dir)
 
     def get(self, mode: str, scenario: str | None = None,
             state: str | None = None) -> tuple[dict[str, Any], float]:
@@ -489,6 +552,12 @@ class DashboardService:
                     primary = inputs["primary"]
                     self._analysis_eval = evaluate(inputs["qc"][primary][0], primary)
                     self._analysis_inputs = inputs
+                from src.river_lstm_forecast import REPORT_PATH
+                version = REPORT_PATH.stat().st_mtime_ns if REPORT_PATH.exists() else None
+                if getattr(self, "_model_report_version", None) != version:
+                    primary = self._analysis_inputs["primary"]
+                    self._analysis_eval = evaluate(self._analysis_inputs["qc"][primary][0], primary)
+                    self._model_report_version = version
             inputs, evaluation = self._analysis_inputs, self._analysis_eval
             now = self.service.clock()
             doc["analysis"] = analysis_document(inputs, now)
@@ -505,7 +574,7 @@ class DashboardService:
                 "input": {"latest_observed_at": live[0]["input_latest_observed_at"] if live else None,
                           "age_hours": age, "max_age_hours": MAX_INPUT_AGE_HOURS,
                           "status": "UNAVAILABLE" if age is None else
-                          "FRESH" if age <= MAX_INPUT_AGE_HOURS else "STALE"},
+                          "FRESH" if 0 <= age <= MAX_INPUT_AGE_HOURS else "STALE"},
                 "affects_risk_assessment": False, "affects_disaster_state": False,
                 "authorizes_actions": False,
                 "note": ("Model predictions are never CWC measurements. They are shown only for "
@@ -515,6 +584,37 @@ class DashboardService:
         except Exception as exc:  # never crash the server; never invent data
             doc["error"] = f"Historical analysis could not be built ({type(exc).__name__})."
         return sanitize(doc, self.service.base_dir)
+
+    def historical_forecast(self, origin: str | None = None) -> dict[str, Any]:
+        """Inference in the independent historical test period; never touches live state."""
+        from src.river_lstm_forecast import historical_forecast
+        analysis = self.analysis()
+        if analysis.get("error"):
+            raise ValueError(analysis["error"])
+        evaluation = self._analysis_eval
+        origins = evaluation.get("eligible_origins", [])
+        if origin is None:
+            if not origins:
+                raise ValueError("No trained historical LSTM evaluation is available")
+            origin = origins[0]
+        result = historical_forecast(evaluation, self._analysis_inputs["qc"][self._analysis_inputs["primary"]][0], origin)
+        from src.historical_decisions import replay
+        from src.rolling_forecast import research_run
+        result["decision_support"] = replay(self.service, result["observations"])
+        research = research_run(result["observations"], evaluation["data"]["data_fingerprint"])
+        if research:
+            result["research"] = research
+            rows = []
+            for original, value in zip(result["predictions"], research.pop("values")):
+                change = value - result["last_observed_level_m"]
+                rows.append(dict(time=original["time"],horizon_hours=original["horizon_hours"],
+                    predicted_m=value,actual_m=original["actual_m"],error_m=value-original["actual_m"],
+                    trend="RISING" if change>.001 else "FALLING" if change<-.001 else "STABLE"))
+            research["predictions"] = rows
+        # This audit record reports a research query; it grants no capability.
+        self._audit().log("historical-lstm", "HISTORICAL_FORECAST_EVALUATED",
+                          origin=result["origin"], scope="historical_research", authorizes_actions=False)
+        return sanitize(result, self.service.base_dir)
 
     def sequence(self, name: str) -> tuple[dict[str, Any], float]:
         if name not in SEQUENCES:
@@ -527,7 +627,7 @@ class DashboardService:
                 forever: bool = False) -> tuple[dict[str, Any], float]:
         with self._lock:
             hit = self._cache.get(key)
-            if hit and (forever or self.monotonic() - hit[0] < self.cache_seconds):
+            if hit and (forever or (self.monotonic() - hit[0] < self.cache_seconds and cache_still_valid(hit[1].get("river") or {},self.monotonic()-hit[0]))):
                 return hit[1], self.monotonic() - hit[0]
             doc = compute()
             if not doc.get("error"):
@@ -554,6 +654,33 @@ class DashboardService:
                              "longitude": LONGITUDE},
                 "cache_seconds": self.cache_seconds}
 
+    @staticmethod
+    def _monitoring_context():
+        import json
+        import os
+        from src.capability_control import STATE_CAPABILITIES, REAL_WORLD_CAPABILITIES
+        from src.traffic_agent import TrafficAgent, load_config, make_source
+
+        context = {"permissions": {state.value: sorted(items)
+                                   for state, items in STATE_CAPABILITIES.items()},
+                   "external": sorted(REAL_WORLD_CAPABILITIES),
+                   "traffic": {"status": "NOT_CONNECTED"}}
+        try:
+            path = Path(__file__).resolve().parents[1] / "config" / "disaster_state.json"
+            context["rules"] = json.loads(path.read_text(encoding="utf8"))["rules"]
+        except (OSError, ValueError, KeyError):
+            pass
+        try:
+            config = load_config()
+            key = config.get("provider", {}).get("api_key_env", "TOMTOM_API_KEY")
+            if os.environ.get(key, "").strip():
+                report = TrafficAgent(make_source("live", config), config).run()
+                if report.get("is_simulated") is False:
+                    context["traffic"] = {k: report[k] for k in ("status", "retrieved_at", "summary")}
+        except Exception:
+            context["traffic"] = {"status": "UNAVAILABLE"}
+        return context
+
     def _real(self) -> dict[str, Any]:
         doc = self._base("real", False)
         try:
@@ -570,8 +697,8 @@ class DashboardService:
             # Without a valid real record, authorization uses NORMAL: the most restrictive
             # allowlist. The dashboard says so instead of inventing a state.
             state = persisted["state"] if persisted else "NORMAL"
-            basis = ("PERSISTED_RECORD" if persisted else "INVALID_RECORD_NORMAL_ASSUMED"
-                     if problem else "NO_RECORD_NORMAL_ASSUMED")
+            basis = ("PERSISTED_RECORD" if persisted else "INVALID_RECORD_UNVERIFIED"
+                     if problem else "NO_RECORD_UNVERIFIED")
             try:
                 weather = self.weather_fetcher()
                 weather_error = None
@@ -582,6 +709,24 @@ class DashboardService:
                                         disaster_state=state, weather=weather,
                                         state_record=persisted, include_evidence=True)
             doc.update(self._assemble(result, audit, persisted, basis, problem))
+            doc["monitoring"] = self._monitoring_context()
+            # Model evidence is attached only after the observed-evidence workflow.
+            # It cannot enter risk/state/capability decisions made above.
+            analysis = self.analysis()
+            if not analysis.get("error"):
+                river = doc.get("river") or {}
+                eligible = (river.get("is_verified_live") is True
+                            and (river.get("recent_quality") or {}).get("status") == "ACCEPTABLE"
+                            and river.get("station_id") == "UPPER_ANICUT")
+                points = (river.get("series") or {}).get("points", []) if eligible else []
+                observations = [{"observed_at": parse_timestamp(p["time"]), "river_level_m": p["level_m"],
+                                 "station_id": "UPPER_ANICUT", "source_type": "live"} for p in points
+                                if parse_timestamp(p.get("time")) is not None]
+                doc["lstm_forecast"] = {"label": MODEL_LABEL,
+                    "live": forecast_now(self._analysis_eval, observations, self.service.clock()),
+                    "evaluation": analysis["forecast"]["evaluation"],
+                    "affects_risk_assessment": False, "affects_disaster_state": False,
+                    "authorizes_actions": False, "input_source": "VERIFIED NWDP MEASURED" if eligible else "NO ELIGIBLE LIVE INPUT"}
             if weather_error:
                 doc["weather"]["fetch_error"] = weather_error
         except Exception as exc:  # never crash the server; never invent data

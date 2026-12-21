@@ -104,7 +104,7 @@ def test_real_mode_verified_fresh(api):
     assert river["level"]["value_m"] == 74.95
     assert river["series"]["status"] == "AVAILABLE" and len(river["series"]["points"]) == 6
     assert doc["weather"]["is_simulated"] is False
-    assert doc["state"]["state_basis"] == "NO_RECORD_NORMAL_ASSUMED"
+    assert doc["state"]["state_basis"] == "NO_RECORD_UNVERIFIED"
     assert doc["state"]["record_saved_by_dashboard"] is False
     assert doc["safety"]["executes_actions"] is False
 
@@ -180,7 +180,7 @@ def test_invalid_or_wrong_scope_record_falls_back_to_normal_visibly(tmp_path, re
     doc, _ = dashboard(tmp_path, clean_live_session(), state_file=path).get("real")
     assert problem in doc["state"]["persisted"]["problem"]
     assert doc["state"]["persisted"]["available"] is False
-    assert doc["state"]["state_basis"] == "INVALID_RECORD_NORMAL_ASSUMED"
+    assert doc["state"]["state_basis"] == "INVALID_RECORD_UNVERIFIED"
     assert doc["state"]["state_used_for_capability_checks"] == "NORMAL"
 
 

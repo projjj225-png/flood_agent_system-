@@ -118,6 +118,18 @@ export interface RiskBlock {
     river_blocking_reasons?: string[];
     weather_not_used_reasons?: string[];
   };
+  supporting_evidence?: {
+    river?: {
+      evidence_id?: string | null;
+      source_label?: string | null;
+      used_for_hazard?: boolean;
+      simulated_level_m?: number | null;
+    };
+    weather?: {
+      used?: boolean;
+      not_used_reasons?: string[];
+    };
+  };
   uncertainties?: { code: string; description?: string }[];
   missing_data?: { item: string; reason?: string }[];
   recommended_monitoring_actions?: { code: string; description?: string }[];
@@ -253,6 +265,8 @@ export interface EvidenceLayerBlock {
 }
 
 export interface DashboardDoc {
+  monitoring?: {permissions:Record<string,string[]>;external:string[];rules?:Record<string,{to:string;when:string[];min_hours:number;min_observations:number;max_gap_hours:number|null}[]>; traffic:{status:string;retrieved_at?:string;summary?:{segments_available:number;segments_total:number;routes:Record<string,string>}}};
+  lstm_forecast?: { live: LiveForecast[]; evaluation: NonNullable<NonNullable<AnalysisDoc["forecast"]>["evaluation"]> };
   schema_version: string;
   generated_at: string;
   mode: Mode;
@@ -265,6 +279,13 @@ export interface DashboardDoc {
   scenario?: string;
   scenario_description?: string;
   start_state?: string;
+  run_id?: string;
+  decision_id?: string;
+  execution_context?: {
+    kind?: string;
+    state_record_scope?: string;
+    state_record_persisted?: boolean;
+  };
   error?: string;
   weather?: WeatherBlock;
   river?: RiverBlock;
@@ -350,6 +371,12 @@ export interface ScenarioList {
   };
 }
 
+export interface SimulatedDemoScenarioList {
+  scenarios: { name: string; description: string }[];
+  start_states: DisasterState[];
+  data_label: string;
+}
+
 // ---- /dashboard/analysis: historical CWC analysis and forecast validation ----------
 
 export interface TrendWindow {
@@ -409,16 +436,30 @@ export interface HorizonEvaluation {
   models?: Record<string, { validation?: ModelMetrics; test?: ModelMetrics; interval?: { test_coverage?: number; low_offset_m?: number; high_offset_m?: number } }>;
 }
 
+export interface TestPredictionPoint {
+  time: string;
+  actual_m: number;
+  predicted_m: number;
+}
+
 export interface LiveForecast {
   horizon_hours: number;
   label: string;
   status: string;
+  model_version?: string;
+  model_name?: string;
+  data_source?: string;
+  data_quality_status?: string;
   reason?: string | null;
   model?: string | null;
   published?: boolean;
   predicted_level_m?: number | null;
   interval_m?: number[] | null;
   valid_for?: string | null;
+  forecast_origin?: string | null;
+  forecast_target_timestamp?: string | null;
+  prediction_timestamp?: string | null;
+  latest_observed_level_m?: number | null;
   input_latest_observed_at?: string | null;
   input_age_hours?: number | null;
   test_metrics?: ModelMetrics;
@@ -450,7 +491,12 @@ export interface AnalysisDoc {
   forecast?: {
     label: string;
     station_id?: string;
-    evaluation?: { models_compared?: string[]; publishing_rule?: string; data?: { accepted_readings?: number; first?: string; last?: string }; horizons?: HorizonEvaluation[] };
+    evaluation?: { model_version?: string; window_hours?: number; target_mode?: string; models_compared?: string[]; publishing_rule?: string;
+      data?: { accepted_readings?: number; continuous_hourly_samples?: number; first?: string; last?: string; basis?: string };
+      test_series?: TestPredictionPoint[]; horizons?: HorizonEvaluation[];
+      eligible_origins?: string[];
+      training?: { history?: { epoch: number; loss: number; val_loss: number; val_mae_m: number }[] };
+    };
     live?: LiveForecast[];
     input?: { latest_observed_at?: string | null; age_hours?: number | null; max_age_hours?: number; status?: string };
     recent_measurements?: { label?: string; window_hours?: number; basis?: string; points?: { time: string; level_m: number }[] };

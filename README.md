@@ -3,6 +3,8 @@
 Prototype location: **Cauvery River near Upper Anicut, Tamil Nadu, India**
 (latitude 10.888611, longitude 78.580000, timezone Asia/Kolkata).
 
+**Current dashboard and LSTM instructions** are in [FORECAST.md](FORECAST.md). Start the current dashboard on port 5173 with `.\start_project.ps1`; it connects to the current backend on port 8766. The older simulation walkthroughs below apply only to legacy test workflows.
+
 **Current progress.** Implemented and tested:
 - the **Weather Agent**;
 - the **River Monitoring Agent**, with a river evidence service and a local HTTP API;
@@ -10,13 +12,13 @@ Prototype location: **Cauvery River near Upper Anicut, Tamil Nadu, India**
 - **state- and evidence-aware capability control**, which requires human approval for real-world actions;
 - the **Risk Assessment Engine**: deterministic, explainable and audited. See [Risk Assessment Engine](#risk-assessment-engine).
 - the **Disaster State Manager**: NORMAL/ALERT/EMERGENCY/RECOVERY with configurable rules, hysteresis and persistence. It proposes the *next* state and never authorizes anything. See [Disaster State Manager](#disaster-state-manager).
-- the **dashboard**: a read-only React web interface (`frontend/`) over a read-only `/dashboard` API, with real and clearly labelled simulated modes. See [Dashboard](#dashboard).
+- the **dashboard**: a read-only React web interface (`frontend/`) over a read-only `/dashboard` API, with Live Monitoring and Historical Forecast Evaluation. See [Dashboard](#dashboard).
 - the **Real-Time River Simulation**: fabricated UPPER_ANICUT-like readings every 5 minutes at current timestamps, labelled `SIMULATED LIVE` and run through the existing validation, risk and state pipeline. It never authorizes anything. See [Real-Time River Simulation](#real-time-river-simulation-simulated-live).
 
 Data sources: the National Water Data Portal's CWC telemetry API (verified, but its latest Upper Anicut data
-is months old), real historical CWC telemetry 2021–2025, and simulated test data.
+is months old), real historical CWC telemetry 2021â€“2025, and simulated test data.
 
-- **historical CWC analysis and forecast validation**: Upper Anicut and Musiri from the raw 2021–2025 export, validated against persistence. No forecast horizon beats it, so none is published. See [Historical CWC analysis](#historical-cwc-analysis-and-forecast-validation).
+- **historical CWC analysis and forecast validation**: Upper Anicut and Musiri from the raw 2021â€“2025 export, validated against persistence. No forecast horizon beats it, so none is published. See [Historical CWC analysis](#historical-cwc-analysis-and-forecast-validation).
 
 **Not implemented yet:** trust scoring.
 
@@ -24,68 +26,68 @@ is months old), real historical CWC telemetry 2021–2025, and simulated test da
 
 ```
 flood_agent_system/
-├── src/
-│   ├── __init__.py
-│   ├── weather_agent.py            # The Weather Agent
-│   ├── traffic_agent.py            # The Traffic Agent (TomTom live or simulated scenarios)
-│   ├── river_monitoring_agent.py   # The River Monitoring Agent (CSV input, QC, thresholds)
-│   ├── cwc_adapter.py              # Converts the raw CWC telemetry export to the agent's schema
-│   ├── river_sources.py            # Live NWDP/CWC API connector: retries + verification
-│   ├── river_service.py            # Entry point: modes, fallback, conflicts, audit, envelope
-│   ├── river_api.py                # Read-only local HTTP API (incl. /dashboard routes)
-│   ├── river_simulation.py         # Real-Time River Simulation (SIMULATED LIVE, 5-minute readings)
-│   ├── hydro_analysis.py           # Historical CWC analysis + upstream check (display only)
-│   ├── river_forecast.py           # Forecast validation vs persistence (display only)
-│   ├── dashboard_service.py        # Read-only dashboard adapter over the workflow
-│   ├── audit_log.py                # Append-only JSONL audit log
-│   ├── capability_control.py       # State allowlists + evidence gate (never executes actions)
-│   ├── evidence_reverification.py  # Conflict policy + actual re-check of conflicting readings
-│   ├── risk_assessment.py          # Risk Assessment Engine (deterministic, never authorizes)
-│   ├── disaster_state_manager.py   # Disaster State Manager (classifies; never authorizes)
-│   ├── evidence_layer.py           # Evidence records, validation, claim traceability (deny-only)
-│   └── river_agent_workflow.py     # Full loop: evidence -> conflicts -> reverification -> permissions -> risk
-├── tests/
-│   ├── test_weather_agent.py            # Offline tests (mocked API, no internet needed)
-│   ├── test_river_monitoring_agent.py   # Offline tests (temporary CSV files)
-│   ├── test_cwc_adapter.py              # Offline tests for the CWC converter
-│   ├── test_river_sources.py            # Connector: verification, retries, failures
-│   ├── test_river_service.py            # Service: modes, fallback, conflicts, audit, CLI
-│   ├── test_river_api.py                # HTTP API end to end (local sockets)
-│   ├── test_river_real_data.py          # Regression tests on the real CWC data
-│   ├── test_capability_control.py       # State allowlists, audit-gated execution
-│   ├── test_evidence_reverification.py  # Conflict policy
-│   ├── test_river_workflow.py           # Integrated workflow: real conflicts, reverification, permissions
-│   ├── test_risk_assessment.py          # Risk engine, risk scenarios, workflow/audit integration
-│   ├── test_disaster_state_manager.py   # State transitions, persistence, safety rules, integration
-│   ├── test_dashboard_api.py            # Dashboard adapter and /dashboard routes
-│   ├── test_evidence_layer.py           # Evidence layer: records, validation, claims, reverification, audit
-│   ├── test_river_simulation.py         # Real-time simulation: generator, QC pipeline, all four states
-│   ├── test_cwc_ingest.py               # Multi-station ingestion of the raw CWC export
-│   ├── test_hydro_analysis.py           # Freshness, trends, gaps, stuck QC, upstream relationship
-│   ├── test_river_forecast.py           # Leakage, chronological split, publishing, separation
-│   └── nwdp_fixtures.py                 # API-shaped fixtures (provenance in the file)
-├── data/
-│   ├── raw/                        # Put rwl_tel_hr_cwc_009_2021_2025.csv here (gitignored, 103 MB)
-│   ├── cwc/
-│   │   ├── upper_anicut_hourly_2021_2025.csv  # Real CWC telemetry, Upper Anicut, normalized
-│   │   └── upper_anicut_station.json          # Station attributes, provenance, assumptions
-│   ├── simulated/                  # FABRICATED comparison sources, river series, weather/, flood_cycle/
-│   └── river_levels_simulated.csv  # FABRICATED test levels, not real measurements
-├── config/
-│   ├── river_agent.json               # Service config: station, live source, paths
-│   ├── river_qc.json                  # Prototype QC settings (data-derived, NOT official)
-│   ├── risk_assessment.json           # Prototype risk categories and breakpoints (NOT official)
-│   ├── disaster_state.json            # Prototype state-transition rules (NOT official)
-│   ├── evidence_layer.json            # Prototype validation limits for the evidence layer (NOT official)
-│   ├── river_simulation.json          # Real-time simulation: scenarios + TEST thresholds (NOT official)
-│   ├── cwc_stations.json              # Station registry: identity, kind, main-stem order, upstream rule
-│   └── river_thresholds.example.json  # TEST thresholds only, not official levels
-├── frontend/                 # React + TypeScript + Vite dashboard (see Dashboard)
-├── outputs/                  # Weather samples, river_evidence.json; live/, audit/, state/ (gitignored)
-├── pytest.ini                # Lets pytest find the src package
-├── requirements.txt          # requests + pytest (pinned)
-├── .gitignore
-└── README.md
+â”œâ”€â”€ src/
+â”‚   â”œâ”€â”€ __init__.py
+â”‚   â”œâ”€â”€ weather_agent.py            # The Weather Agent
+â”‚   â”œâ”€â”€ traffic_agent.py            # The Traffic Agent (TomTom live or simulated scenarios)
+â”‚   â”œâ”€â”€ river_monitoring_agent.py   # The River Monitoring Agent (CSV input, QC, thresholds)
+â”‚   â”œâ”€â”€ cwc_adapter.py              # Converts the raw CWC telemetry export to the agent's schema
+â”‚   â”œâ”€â”€ river_sources.py            # Live NWDP/CWC API connector: retries + verification
+â”‚   â”œâ”€â”€ river_service.py            # Entry point: modes, fallback, conflicts, audit, envelope
+â”‚   â”œâ”€â”€ river_api.py                # Read-only local HTTP API (incl. /dashboard routes)
+â”‚   â”œâ”€â”€ river_simulation.py         # Real-Time River Simulation (SIMULATED LIVE, 5-minute readings)
+â”‚   â”œâ”€â”€ hydro_analysis.py           # Historical CWC analysis + upstream check (display only)
+â”‚   â”œâ”€â”€ river_forecast.py           # Forecast validation vs persistence (display only)
+â”‚   â”œâ”€â”€ dashboard_service.py        # Read-only dashboard adapter over the workflow
+â”‚   â”œâ”€â”€ audit_log.py                # Append-only JSONL audit log
+â”‚   â”œâ”€â”€ capability_control.py       # State allowlists + evidence gate (never executes actions)
+â”‚   â”œâ”€â”€ evidence_reverification.py  # Conflict policy + actual re-check of conflicting readings
+â”‚   â”œâ”€â”€ risk_assessment.py          # Risk Assessment Engine (deterministic, never authorizes)
+â”‚   â”œâ”€â”€ disaster_state_manager.py   # Disaster State Manager (classifies; never authorizes)
+â”‚   â”œâ”€â”€ evidence_layer.py           # Evidence records, validation, claim traceability (deny-only)
+â”‚   â””â”€â”€ river_agent_workflow.py     # Full loop: evidence -> conflicts -> reverification -> permissions -> risk
+â”œâ”€â”€ tests/
+â”‚   â”œâ”€â”€ test_weather_agent.py            # Offline tests (mocked API, no internet needed)
+â”‚   â”œâ”€â”€ test_river_monitoring_agent.py   # Offline tests (temporary CSV files)
+â”‚   â”œâ”€â”€ test_cwc_adapter.py              # Offline tests for the CWC converter
+â”‚   â”œâ”€â”€ test_river_sources.py            # Connector: verification, retries, failures
+â”‚   â”œâ”€â”€ test_river_service.py            # Service: modes, fallback, conflicts, audit, CLI
+â”‚   â”œâ”€â”€ test_river_api.py                # HTTP API end to end (local sockets)
+â”‚   â”œâ”€â”€ test_river_real_data.py          # Regression tests on the real CWC data
+â”‚   â”œâ”€â”€ test_capability_control.py       # State allowlists, audit-gated execution
+â”‚   â”œâ”€â”€ test_evidence_reverification.py  # Conflict policy
+â”‚   â”œâ”€â”€ test_river_workflow.py           # Integrated workflow: real conflicts, reverification, permissions
+â”‚   â”œâ”€â”€ test_risk_assessment.py          # Risk engine, risk scenarios, workflow/audit integration
+â”‚   â”œâ”€â”€ test_disaster_state_manager.py   # State transitions, persistence, safety rules, integration
+â”‚   â”œâ”€â”€ test_dashboard_api.py            # Dashboard adapter and /dashboard routes
+â”‚   â”œâ”€â”€ test_evidence_layer.py           # Evidence layer: records, validation, claims, reverification, audit
+â”‚   â”œâ”€â”€ test_river_simulation.py         # Real-time simulation: generator, QC pipeline, all four states
+â”‚   â”œâ”€â”€ test_cwc_ingest.py               # Multi-station ingestion of the raw CWC export
+â”‚   â”œâ”€â”€ test_hydro_analysis.py           # Freshness, trends, gaps, stuck QC, upstream relationship
+â”‚   â”œâ”€â”€ test_river_forecast.py           # Leakage, chronological split, publishing, separation
+â”‚   â””â”€â”€ nwdp_fixtures.py                 # API-shaped fixtures (provenance in the file)
+â”œâ”€â”€ data/
+â”‚   â”œâ”€â”€ raw/                        # Put rwl_tel_hr_cwc_009_2021_2025.csv here (gitignored, 103 MB)
+â”‚   â”œâ”€â”€ cwc/
+â”‚   â”‚   â”œâ”€â”€ upper_anicut_hourly_2021_2025.csv  # Real CWC telemetry, Upper Anicut, normalized
+â”‚   â”‚   â””â”€â”€ upper_anicut_station.json          # Station attributes, provenance, assumptions
+â”‚   â”œâ”€â”€ simulated/                  # FABRICATED comparison sources, river series, weather/, flood_cycle/
+â”‚   â””â”€â”€ river_levels_simulated.csv  # FABRICATED test levels, not real measurements
+â”œâ”€â”€ config/
+â”‚   â”œâ”€â”€ river_agent.json               # Service config: station, live source, paths
+â”‚   â”œâ”€â”€ river_qc.json                  # Prototype QC settings (data-derived, NOT official)
+â”‚   â”œâ”€â”€ risk_assessment.json           # Prototype risk categories and breakpoints (NOT official)
+â”‚   â”œâ”€â”€ disaster_state.json            # Prototype state-transition rules (NOT official)
+â”‚   â”œâ”€â”€ evidence_layer.json            # Prototype validation limits for the evidence layer (NOT official)
+â”‚   â”œâ”€â”€ river_simulation.json          # Real-time simulation: scenarios + TEST thresholds (NOT official)
+â”‚   â”œâ”€â”€ cwc_stations.json              # Station registry: identity, kind, main-stem order, upstream rule
+â”‚   â””â”€â”€ river_thresholds.example.json  # TEST thresholds only, not official levels
+â”œâ”€â”€ frontend/                 # React + TypeScript + Vite dashboard (see Dashboard)
+â”œâ”€â”€ outputs/                  # Weather samples, river_evidence.json; live/, audit/, state/ (gitignored)
+â”œâ”€â”€ pytest.ini                # Lets pytest find the src package
+â”œâ”€â”€ requirements.txt          # requests + pytest (pinned)
+â”œâ”€â”€ .gitignore
+â””â”€â”€ README.md
 ```
 
 ## What the Weather Agent does
@@ -105,7 +107,7 @@ The code is split into independent steps:
 | Fetch | `WeatherAgent.fetch_raw()` | yes |
 | Parse and validate | `WeatherAgent.parse_response(payload, retrieved_at)` | no |
 | Rainfall totals | `calculate_rainfall_accumulation(hourly, reference_time)` | no |
-| Full workflow | `WeatherAgent.run()` → result dict | yes |
+| Full workflow | `WeatherAgent.run()` â†’ result dict | yes |
 | Get result | `WeatherAgent.to_dict()` (a copy of the last result) | no |
 
 ## Setup on Windows
@@ -181,17 +183,17 @@ The tests use fake API responses, so they do **not** need internet access.
 | `returned_grid_location` | The model grid-cell coordinates and elevation the API used. These usually differ slightly from the requested point. |
 | `retrieved_at` | When the response was received (timezone-aware, UTC). |
 | `timezone` | Requested and returned timezone, its abbreviation and UTC offset. |
-| `current_weather` | `time` (model time of the "current" values, in IST), `interval_seconds` (usually 900 = 15 min), `values` per variable, `missing` (variable → reason) and a section `status`. |
-| `hourly_weather` | `time` list (hourly, IST) and `variables` (variable → list aligned with `time`). Hours before `retrieved_at` are model estimates; later hours are forecasts. Also contains `missing`, `null_counts` and `status`. |
+| `current_weather` | `time` (model time of the "current" values, in IST), `interval_seconds` (usually 900 = 15 min), `values` per variable, `missing` (variable â†’ reason) and a section `status`. |
+| `hourly_weather` | `time` list (hourly, IST) and `variables` (variable â†’ list aligned with `time`). Hours before `retrieved_at` are model estimates; later hours are forecasts. Also contains `missing`, `null_counts` and `status`. |
 | `rainfall_accumulation` | `reference_time`, `unit` and `windows` (`3h`, `6h`, `24h`). Each window has `period_start`, `period_end` and, for `precipitation` and `rain`, a `status`, a `total` and the `reason` it is unavailable. |
-| `units` | Units returned by the API for the current and hourly variables (e.g. `mm`, `°C`, `km/h`, `%`). |
+| `units` | Units returned by the API for the current and hourly variables (e.g. `mm`, `Â°C`, `km/h`, `%`). |
 | `errors` | List of `{code, severity, field, message}`. `severity` is `error` (data missing or unusable) or `warning` (e.g. null hourly values, timezone mismatch). |
 
 ### How the rainfall totals are calculated
 
 Open-Meteo's hourly precipitation at time *T* is the total for the hour **ending** at *T*.
 An hour counts as completed once *T* is at or before the reference time (by default, the retrieval time).
-For example, at 14:20 IST the last completed hour is the one ending at 14:00. The 3 h total therefore uses the hours ending at 12:00, 13:00 and 14:00 (the period 11:00–14:00).
+For example, at 14:20 IST the last completed hour is the one ending at 14:00. The 3 h total therefore uses the hours ending at 12:00, 13:00 and 14:00 (the period 11:00â€“14:00).
 If any required hour is missing from the series or is null, that total is `UNAVAILABLE`. It is never partly summed.
 
 **Note on the 24 h total:** the configured endpoint returns hourly data starting at 00:00 today (IST).
@@ -227,7 +229,7 @@ The code refuses to save results with the status `DATA_UNAVAILABLE`.
 > connection yourself (see [Live data](#live-data-cwc-via-the-national-water-data-portal)).
 >
 > Other sources:
-> - **Historical:** real CWC hourly telemetry 2021–2025 (`data/cwc/`, see [Real data](#real-data-cwc-telemetry-20212025)).
+> - **Historical:** real CWC hourly telemetry 2021â€“2025 (`data/cwc/`, see [Real data](#real-data-cwc-telemetry-20212025)).
 > - **Simulated:** `data/river_levels_simulated.csv` holds **fabricated** test values. Never present them as real measurements.
 
 ## Traffic Agent
@@ -250,8 +252,8 @@ It is standalone for now; it will be wired into the workflow later (capability `
 and labelled `SIMULATED_TEST_DATA` (`is_simulated: true` on the result and every claim).
 
 **Rules.**
-- Segment condition from `speed_ratio = current / free-flow speed`: `FREE_FLOW` ≥ 0.8, `MODERATE` ≥ 0.5,
-  `HEAVY` ≥ 0.25, otherwise `SEVERE`; `CLOSED` when the provider reports `roadClosure`.
+- Segment condition from `speed_ratio = current / free-flow speed`: `FREE_FLOW` â‰¥ 0.8, `MODERATE` â‰¥ 0.5,
+  `HEAVY` â‰¥ 0.25, otherwise `SEVERE`; `CLOSED` when the provider reports `roadClosure`.
   Breakpoints are prototype values in `config/traffic_agent.json`, not official standards.
 - A segment with missing or invalid data is `UNKNOWN`, never free flow. A route is `BLOCKED` if any
   segment is closed, `UNKNOWN` if any segment is unknown, otherwise its worst segment's condition.
@@ -271,7 +273,7 @@ and labelled `SIMULATED_TEST_DATA` (`is_simulated: true` on the result and every
 - The API key never appears in the output; URLs and error messages are redacted. After HTTP
   401/403/429 the agent stops requesting the remaining segments to save quota.
 
-Segment points are OpenStreetMap road nodes (way ids in the config), chosen mid-road away from junctions. Routes: primary = Mukkombu → NH 81 (Old NH 67) along the Cauvery → Chathiram; alternate = Mukkombu → Jeeyapuram → MDR 461 via Kulumani → Vayalur Road (Somarasampettai) → Woraiyur Salai Road → Chathiram. TomTom snaps each
+Segment points are OpenStreetMap road nodes (way ids in the config), chosen mid-road away from junctions. Routes: primary = Mukkombu â†’ NH 81 (Old NH 67) along the Cauvery â†’ Chathiram; alternate = Mukkombu â†’ Jeeyapuram â†’ MDR 461 via Kulumani â†’ Vayalur Road (Somarasampettai) â†’ Woraiyur Salai Road â†’ Chathiram. TomTom snaps each
 point to the nearest road and returns it in `returned_road`.
 
 ### Running the Traffic Agent
@@ -291,10 +293,10 @@ python -m pytest tests/test_traffic_agent.py -v
 | Scenario | Expected result |
 |---|---|
 | `normal_flow` | everything `FREE_FLOW`, no advisory |
-| `evacuation_congestion` | primary `SEVERE`, alternate `MODERATE` → `CONSIDER_ALTERNATE_ROUTE` |
-| `flood_road_closure` | riverside NH 81 east of Jeeyapuram closed → primary `BLOCKED` → `CONSIDER_ALTERNATE_ROUTE` |
-| `shared_nh81_closed` | NH 81 stretch shared by both routes closed → both `BLOCKED` → `NO_CLEAR_ROUTE` |
-| `degraded_data` | HTTP 503, missing speed, low confidence → `PARTIAL`, routes `UNKNOWN` |
+| `evacuation_congestion` | primary `SEVERE`, alternate `MODERATE` â†’ `CONSIDER_ALTERNATE_ROUTE` |
+| `flood_road_closure` | riverside NH 81 east of Jeeyapuram closed â†’ primary `BLOCKED` â†’ `CONSIDER_ALTERNATE_ROUTE` |
+| `shared_nh81_closed` | NH 81 stretch shared by both routes closed â†’ both `BLOCKED` â†’ `NO_CLEAR_ROUTE` |
+| `degraded_data` | HTTP 503, missing speed, low confidence â†’ `PARTIAL`, routes `UNKNOWN` |
 
 Exit codes: `0` data available, `1` `DATA_UNAVAILABLE`, `2` bad config or scenario.
 
@@ -321,7 +323,7 @@ if not evidence["decision_support"]["current_evidence_usable"]:
 |---|---|---|
 | `auto` (default) | Tries live. If the API is unreachable or verification fails, it falls back to the historical CSV with a `HISTORICAL_FALLBACK_USED` warning. | `LIVE_VERIFIED`, `LIVE_UNVERIFIED` or `HISTORICAL_FALLBACK` |
 | `live` | Live only, no fallback. An outage gives `DATA_UNAVAILABLE`. | `LIVE_VERIFIED`, `LIVE_UNVERIFIED` or `LIVE_UNAVAILABLE` |
-| `historical` | Committed real CWC data 2021–2025. Supports `as_of` replay. | `HISTORICAL_CSV` |
+| `historical` | Committed real CWC data 2021â€“2025. Supports `as_of` replay. | `HISTORICAL_CSV` |
 | `simulated` | Fabricated test data. Supports `as_of`. | `SIMULATED_TEST_DATA` |
 
 `as_of` is refused for `live`/`auto`, because live data describe the present.
@@ -417,7 +419,7 @@ Otherwise the orchestrator must treat river conditions as **unknown**, never as 
    Values are never averaged, picked or corrected. Reverification only decides whether the restriction may be lifted.
 5. **Permissions** (`capability_control.authorize_with_evidence`) apply two fail-closed gates to each requested capability:
    - **State gate:** the capability must be on the state's allowlist (your `STATE_CAPABILITIES`, unchanged).
-   - **Evidence gate:** applies to *real-world* capabilities (`prepare_advisory`, `propose_evacuation_plan`, `request_human_emergency_authorization`). They need evidence that is not simulated, `LIVE_VERIFIED` with `is_verified_live`, `FRESH`, `ACCEPTABLE` in recent quality, not a fallback, and free of unresolved conflicts. Anything else is denied with reason codes (`EVIDENCE_SIMULATED`, `EVIDENCE_STALE`, `EVIDENCE_NOT_VERIFIED_LIVE`, `EVIDENCE_UNRESOLVED_CONFLICT`, …).
+   - **Evidence gate:** applies to *real-world* capabilities (`prepare_advisory`, `propose_evacuation_plan`, `request_human_emergency_authorization`). They need evidence that is not simulated, `LIVE_VERIFIED` with `is_verified_live`, `FRESH`, `ACCEPTABLE` in recent quality, not a fallback, and free of unresolved conflicts. Anything else is denied with reason codes (`EVIDENCE_SIMULATED`, `EVIDENCE_STALE`, `EVIDENCE_NOT_VERIFIED_LIVE`, `EVIDENCE_UNRESOLVED_CONFLICT`, â€¦).
    - **Even when both gates pass,** the decision is `PERMITTED_PENDING_HUMAN_APPROVAL` and `real_world_authorization` is `HUMAN_AUTHORIZATION_REQUIRED`. The system never self-authorizes or executes an action.
    - **Other capabilities:** read-only ones (`read_*`) and internal ones (`request_evidence_reverification`, `prepare_recovery_assessment`) need only the state gate.
    - **Audit failure:** if a decision cannot be written to the audit log, that permission is revoked (`AUDIT_WRITE_FAILED`). An incomplete workflow audit forces `RESTRICTED`. A logger that raises, or returns anything other than `True`, counts as a failed write.
@@ -430,7 +432,7 @@ Otherwise the orchestrator must treat river conditions as **unknown**, never as 
 ### Authorization boundary
 
 **Where trust sits.**
-- The only production path to the evidence gate is `run_river_workflow` → `authorize_with_evidence_and_audit` → `authorize_with_evidence`. The HTTP API exposes no authorization.
+- The only production path to the evidence gate is `run_river_workflow` â†’ `authorize_with_evidence_and_audit` â†’ `authorize_with_evidence`. The HTTP API exposes no authorization.
 - Both gate functions are public, so the gate does not trust anything a caller asserts about eligibility.
 
 **What the gate computes itself.** For every real-world capability, it computes eligibility from the evidence envelope and the reverification block, through `assess_evidence_for_authorization`:
@@ -481,7 +483,7 @@ The scenario only chooses **which fabricated source files** are compared (see `d
 
 | `--scenario` | Second source (11:00 UTC) | Independent source | Result in `ALERT`/`EMERGENCY` |
 |---|---|---|---|
-| `no-conflict` | 3.352 m (within tolerance) | – | `CONSISTENT`, `SIMULATION_ALLOWED` |
+| `no-conflict` | 3.352 m (within tolerance) | â€“ | `CONSISTENT`, `SIMULATION_ALLOWED` |
 | `conflict-resolves` | 3.80 m | 3.35 m (backs primary) | `RESOLVED`, `SIMULATION_ALLOWED` |
 | `conflict-persists` | 3.80 m | 3.80 m (backs other) | `CONFLICT_PERSISTS`, `SIMULATION_RESTRICTED` |
 | `reverification-fails` | 3.80 m | missing file | `FAILED`, `SIMULATION_RESTRICTED` |
@@ -500,7 +502,7 @@ python -m src.river_agent_workflow --mode live --state EMERGENCY --capability re
 ```
 Exit codes: `0` = done, `1` = evidence unavailable, `2` = config error or audit write failure.
 
-**Real data today:** the verified NWDP live data for Upper Anicut is months old, so `--mode live`/`auto` always ends `RESTRICTED` (`EVIDENCE_STALE`, …). No independent second source for the real station is configured (`reverification.independent_paths` is empty), so a conflict on real data can never be `RESOLVED`. It stays restricted until a genuine independent source is added.
+**Real data today:** the verified NWDP live data for Upper Anicut is months old, so `--mode live`/`auto` always ends `RESTRICTED` (`EVIDENCE_STALE`, â€¦). No independent second source for the real station is configured (`reverification.independent_paths` is empty), so a conflict on real data can never be `RESOLVED`. It stays restricted until a genuine independent source is added.
 
 ## Risk Assessment Engine
 
@@ -553,15 +555,15 @@ Exit codes: `0` = done, `1` = evidence unavailable, `2` = config error or audit 
 | R1 | River at or above the configured danger level (`threshold_evaluation`) | CRITICAL |
 | R2 | At or above the configured warning level | HIGH |
 | R3 | Below the configured warning level | LOW |
-| R4 | Rising ≥ `rapid_rise_m_per_hour` (0.30 m/h) | HIGH |
-| R5 | Rising ≥ `rise_m_per_hour` (0.10 m/h) | MODERATE |
+| R4 | Rising â‰¥ `rapid_rise_m_per_hour` (0.30 m/h) | HIGH |
+| R5 | Rising â‰¥ `rise_m_per_hour` (0.10 m/h) | MODERATE |
 | R6 | Steady, falling or rising slowly | LOW |
 | R7 | Falling, the trend baseline was at or above warning and the level is now below it (recovery-like) | MODERATE |
-| R8 | Observed (model) rainfall, past 24 h: ≥ 64.5 mm MODERATE, ≥ 115.6 mm HIGH | LOW–HIGH |
-| R9 | Forecast rainfall, next 24 h: ≥ 64.5 mm MODERATE, ≥ 204.5 mm HIGH | LOW–HIGH |
-| R10 | Rain intensifying: 6 h rate > 1.5 × 24 h rate (informational) | – |
-| R11 | River rising (R4/R5) and rainfall ≥ MODERATE: raise one level. Capped at HIGH, or at CRITICAL when the river is at or above warning | +1 |
-| R12 | Heavy rain but the river is not rising notably. The river response may lag (assumed ≤ 24 h), so a steady river does **not** lower the level; re-check is recommended | – |
+| R8 | Observed (model) rainfall, past 24 h: â‰¥ 64.5 mm MODERATE, â‰¥ 115.6 mm HIGH | LOWâ€“HIGH |
+| R9 | Forecast rainfall, next 24 h: â‰¥ 64.5 mm MODERATE, â‰¥ 204.5 mm HIGH | LOWâ€“HIGH |
+| R10 | Rain intensifying: 6 h rate > 1.5 Ã— 24 h rate (informational) | â€“ |
+| R11 | River rising (R4/R5) and rainfall â‰¥ MODERATE: raise one level. Capped at HIGH, or at CRITICAL when the river is at or above warning | +1 |
+| R12 | Heavy rain but the river is not rising notably. The river response may lag (assumed â‰¤ 24 h), so a steady river does **not** lower the level; re-check is recommended | â€“ |
 | R13 | River evidence unusable | INDETERMINATE |
 | R14 | No indicator could be evaluated | INDETERMINATE |
 | R15 | Indicators are LOW but a `low_requires` input is missing | INDETERMINATE |
@@ -605,7 +607,7 @@ River warning and danger levels are not part of this file. The engine uses the R
 - **Mislabelled simulation:** evidence with simulation markers is always assessed as `simulated`. If the markers disagree with the label or grade, the result is INDETERMINATE (`EVIDENCE_SIMULATION_LABEL_MISMATCH`) and goes to human review.
 
 **Audit redaction (`src/audit_log.py`).** Every event is redacted before it is written:
-- values under secret-like keys (`password`, `token`, `api_key`, `authorization`, `cookie`, …);
+- values under secret-like keys (`password`, `token`, `api_key`, `authorization`, `cookie`, â€¦);
 - credentials in URLs;
 - secret query parameters and bearer tokens;
 - strings longer than 2,000 characters are truncated.
@@ -620,12 +622,12 @@ These use fabricated files in `data/simulated/` (river series) and `data/simulat
 |---|---|---|---|
 | `low-rain-valid-river` | 2.05 m, steady | 2.4 mm past / 2.4 mm forecast | **LOW**, MEDIUM confidence |
 | `heavy-forecast-stable-river` | 2.05 m, steady | 1 mm past / 130.8 mm forecast | **MODERATE**, R12 lag, re-check advised |
-| `rising-river-increasing-rain` | 2.20 → 2.70 m (+0.17 m/h) | 84 mm past (intensifying) / 90 mm forecast | **HIGH** (R5 + R11) |
+| `rising-river-increasing-rain` | 2.20 â†’ 2.70 m (+0.17 m/h) | 84 mm past (intensifying) / 90 mm forecast | **HIGH** (R5 + R11) |
 | `stale-river` | last reading 9 h old | light rain | **INDETERMINATE**, confidence NONE |
 | `missing-weather` | 2.05 m, steady | none | **INDETERMINATE** (R15) |
 | `conflicting-evidence` | 3.35 m vs 3.80 m, conflict persists | 84 mm past | **INDETERMINATE**, hazard indicated MODERATE |
-| `simulated-high-risk` | 3.70 → 4.40 m | 156 mm past / 228 mm forecast | **CRITICAL** (R1) |
-| `recovery-after-high-water` | 3.40 → 2.60 m, falling | 12 mm past / 0 mm forecast | **MODERATE** (R7), monitor recession |
+| `simulated-high-risk` | 3.70 â†’ 4.40 m | 156 mm past / 228 mm forecast | **CRITICAL** (R1) |
+| `recovery-after-high-water` | 3.40 â†’ 2.60 m, falling | 12 mm past / 0 mm forecast | **MODERATE** (R7), monitor recession |
 
 In every scenario the assessment is labelled `assessment_mode: simulated`, and the level appears only as `simulated_level_m`. Real-world capabilities stay denied with `EVIDENCE_SIMULATED`.
 
@@ -685,30 +687,30 @@ python -m pytest tests/test_risk_assessment.py -v
 |---|---|---|
 | NORMAL | ALERT | escalation: `ALERT` or `EMERGENCY` condition, 1 observation |
 | ALERT | EMERGENCY | escalation: `EMERGENCY` condition on **2 distinct observations** |
-| ALERT | NORMAL | de-escalation: `NORMAL` condition, 3 observations over ≥ 6 h, unbroken |
-| EMERGENCY | RECOVERY | de-escalation: `IMPROVED` or `NORMAL` condition, 2 observations over ≥ 2 h, unbroken |
+| ALERT | NORMAL | de-escalation: `NORMAL` condition, 3 observations over â‰¥ 6 h, unbroken |
+| EMERGENCY | RECOVERY | de-escalation: `IMPROVED` or `NORMAL` condition, 2 observations over â‰¥ 2 h, unbroken |
 | RECOVERY | EMERGENCY | escalation: `EMERGENCY` condition on 2 observations |
 | RECOVERY | ALERT | escalation: `ALERT` or `EMERGENCY` condition, 1 observation |
-| RECOVERY | NORMAL | de-escalation: `NORMAL` condition, 4 observations over ≥ 12 h, unbroken |
+| RECOVERY | NORMAL | de-escalation: `NORMAL` condition, 4 observations over â‰¥ 12 h, unbroken |
 
 **Conditions (prototype).**
 
 | Condition | Requires |
 |---|---|
-| `EMERGENCY` | risk `CRITICAL`, confidence ≥ MEDIUM, **and** a river factor ≥ HIGH |
-| `ALERT` | risk ≥ HIGH, confidence ≥ LOW |
+| `EMERGENCY` | risk `CRITICAL`, confidence â‰¥ MEDIUM, **and** a river factor â‰¥ HIGH |
+| `ALERT` | risk â‰¥ HIGH, confidence â‰¥ LOW |
 | `NORMAL` | risk `LOW`, with `R3_RIVER_BELOW_WARNING` and `R6_RIVER_STEADY_OR_FALLING` |
-| `IMPROVED` | risk ≤ MODERATE, with `R3_RIVER_BELOW_WARNING`, and no `R4`/`R5` rise |
+| `IMPROVED` | risk â‰¤ MODERATE, with `R3_RIVER_BELOW_WARNING`, and no `R4`/`R5` rise |
 
 Thresholds come from the River Monitoring Agent's configured (TEST) levels.
 
 **Safety rules.** The configuration loader enforces these, so a config file cannot relax them:
-- **Two-step escalation:** NORMAL → EMERGENCY is not permitted. An emergency is never declared on a single observation, so escalation passes through ALERT, and every rule into EMERGENCY needs ≥ 2 observations.
+- **Two-step escalation:** NORMAL â†’ EMERGENCY is not permitted. An emergency is never declared on a single observation, so escalation passes through ALERT, and every rule into EMERGENCY needs â‰¥ 2 observations.
 - **No rainfall-only emergency:** the EMERGENCY condition must require a river factor; rainfall alone never qualifies. Neither does a high risk score without a river factor.
 - **De-escalation path:** EMERGENCY can only de-escalate through RECOVERY.
 - **Prompt escalation:** escalation rules are tried before de-escalation rules and ignore evaluation gaps, so a worsening condition is never held back by a recovery timer. In RECOVERY, the first EMERGENCY-level observation moves the state to ALERT immediately, and the second confirms EMERGENCY.
 - **Sustained de-escalation:** de-escalation rules need an unbroken, adequately sampled run. An `INSUFFICIENT` evaluation restarts it, and so does a silence longer than `max_gap_hours`.
-- **Hysteresis:** entering ALERT needs risk ≥ HIGH, but leaving needs a sustained `NORMAL` condition. `ELEVATED` (e.g. MODERATE) holds the current state.
+- **Hysteresis:** entering ALERT needs risk â‰¥ HIGH, but leaving needs a sustained `NORMAL` condition. `ELEVATED` (e.g. MODERATE) holds the current state.
 - **Requested transitions:** a caller may request a transition (`requested_state`). It is accepted only if it is permitted *and* the rules would make it anyway. Otherwise it is `TRANSITION_REJECTED` (`UNSUPPORTED_TRANSITION` / `REQUESTED_TRANSITION_NOT_SUPPORTED`).
 
 **Scopes.** A record has a scope: `real`, `historical` or `simulated`.
@@ -718,12 +720,12 @@ Thresholds come from the River Monitoring Agent's configured (TEST) levels.
 ### Sampling rules
 
 Persistence must not be satisfied by readings that are bunched, duplicated or separated by long silences. For each rule, walking back from the newest reading:
-- **Duplicates count once:** the same `observed_at` never counts twice. Re-evaluating an observation replaces its earlier entry, even when an `INSUFFICIENT` evaluation came in between. Before this was fixed, a single EMERGENCY-level reading evaluated twice around an insufficient evaluation confirmed ALERT → EMERGENCY.
+- **Duplicates count once:** the same `observed_at` never counts twice. Re-evaluating an observation replaces its earlier entry, even when an `INSUFFICIENT` evaluation came in between. Before this was fixed, a single EMERGENCY-level reading evaluated twice around an insufficient evaluation confirmed ALERT â†’ EMERGENCY.
 - **`min_spacing_hours`** (0.5 h on every rule): a reading closer than this to the previously counted one doesn't count separately. Four readings in 20 minutes are one observation.
-- **`max_gap_hours`** (3 h on de-escalation rules): the run ends where two consecutive readings are further apart than this. A delayed or silent feed therefore cannot look like sustained improvement. Hourly readings h74–77, then nothing until h86, give one observation, not five over 12 h. The 3 h value equals the river evidence's freshness limit (`max_age_hours`).
+- **`max_gap_hours`** (3 h on de-escalation rules): the run ends where two consecutive readings are further apart than this. A delayed or silent feed therefore cannot look like sustained improvement. Hourly readings h74â€“77, then nothing until h86, give one observation, not five over 12 h. The 3 h value equals the river evidence's freshness limit (`max_age_hours`).
 - **Escalation has no gap limit** (`max_gap_hours: null`), so a worsening is never held back. Its confirmation readings still need the minimum spacing.
 
-The loader requires `min_spacing_hours` > 0 on every rule and `max_gap_hours` ≥ `min_spacing_hours` on every de-escalation rule. Each result's `persistence` block reports `readings_skipped_as_duplicate_or_too_close`, `largest_gap_hours` and `run_broken_by_gap_hours`.
+The loader requires `min_spacing_hours` > 0 on every rule and `max_gap_hours` â‰¥ `min_spacing_hours` on every de-escalation rule. Each result's `persistence` block reports `readings_skipped_as_duplicate_or_too_close`, `largest_gap_hours` and `run_broken_by_gap_hours`.
 
 ### State record (explicit persistence)
 
@@ -736,7 +738,7 @@ There is no global state. The record is a JSON object the caller holds and passe
 ### Workflow integration
 
 `run_river_workflow(..., state_record=None, state_config=None)` evaluates the state **last**, after risk assessment, on deep copies.
-- **This run's decisions are not affected.** They were made with the caller's `disaster_state`. A test checks they are identical whether the run's transition is accepted (ALERT → EMERGENCY) or not.
+- **This run's decisions are not affected.** They were made with the caller's `disaster_state`. A test checks they are identical whether the run's transition is accepted (ALERT â†’ EMERGENCY) or not.
 - **The new state applies next run.** The caller persists `state_evaluation.record` and passes it next time. The new state then reaches `capability_control`'s state gate in the normal way. An accepted EMERGENCY still leaves every real-world capability subject to the evidence gate and human approval.
 - **Record must match:** the record's state must equal `disaster_state` (`STATE_RECORD_MISMATCH` otherwise). Without a record, a fresh one is created from `disaster_state`, with the scope following the mode.
 - **Audit:** every outcome is written to the existing audit log, as one of:
@@ -754,7 +756,7 @@ There is no global state. The record is a JSON object the caller holds and passe
 | `allowed_transitions` | The permitted edges (table above). The safety rules are checked on load. |
 | `conditions` | Risk level, confidence, river-factor and rule-ID requirements per condition. |
 | `rules` | Per state, ordered: `to`, `when` (conditions), `kind` (escalation / de-escalation), `min_observations`, `min_hours`, `gap_breaks_run`, `min_spacing_hours`, `max_gap_hours` (see [Sampling rules](#sampling-rules)). |
-| `history_limit` | Maximum history entries kept (10–10,000). |
+| `history_limit` | Maximum history entries kept (10â€“10,000). |
 | `reference` | Who approved the values. It currently says they are prototype assumptions. |
 
 **Replacing the prototype values.** To adopt hydrologist-approved criteria:
@@ -796,7 +798,7 @@ h 86  2.25 m  risk LOW       NORMAL     TRANSITION_ACCEPTED   RECOVERY -> NORMAL
 
 ### Limitations and future validation
 
-- **Unvalidated criteria:** the conditions, the two-observation confirmation and the persistence periods are prototype assumptions. None is derived from Upper Anicut hydrology or approved by CWC or the state WRD. They need hydrologist review and back-testing on the 2021–2025 record, against known high-water events and false alarms.
+- **Unvalidated criteria:** the conditions, the two-observation confirmation and the persistence periods are prototype assumptions. None is derived from Upper Anicut hydrology or approved by CWC or the state WRD. They need hydrologist review and back-testing on the 2021â€“2025 record, against known high-water events and false alarms.
 - **Inherited gaps:** the state inherits every limitation of its inputs. There are no official thresholds, the live data are stale, upstream releases are not ingested, and the weather is model output.
 - **Real-scope state is currently unreachable:** with today's real data, every real-scope evaluation is `INSUFFICIENT_EVIDENCE`.
 - **Sampling limits are prototype values:** `min_spacing_hours` 0.5 and `max_gap_hours` 3 are tied to the hourly telemetry and the 3 h freshness limit, not to the river's response time. A real feed with a different reporting interval needs them re-set. Escalation deliberately has no gap limit, so two EMERGENCY-level readings hours apart still confirm an emergency.
@@ -955,19 +957,13 @@ A read-only web dashboard (`frontend/`, React 18 + TypeScript + Vite + Recharts)
 
 ### Run it
 
-You need Python 3 with `requirements.txt` installed, and Node.js 18 or later (tested with Node 24.14 and npm 11.9). Use two terminals:
+You need Python 3 with `requirements.txt` installed, and Node.js 18 or later. From the project root, start both services and open the dashboard with:
 
 ```powershell
-# 1. Backend (from the project root)
-python -m src.river_api --port 8765
-
-# 2. Frontend (first time: npm install)
-cd frontend
-npm install
-npm run dev            # http://127.0.0.1:5173
+.\start_project.ps1
 ```
 
-Open **http://127.0.0.1:5173** in a browser.
+Open **http://localhost:5173** in a browser. Use `.\stop_project.ps1` to stop only services started by this project.
 - **Demo links:** `http://127.0.0.1:5173/?mode=simulated&scenario=simulated-high-risk&state=ALERT` opens a simulated view directly.
 - **Production build:** `npm run build` writes `frontend/dist/`, and `npm run preview` serves it on http://127.0.0.1:4173 with the same API proxy.
 - **Tests:**
@@ -977,7 +973,7 @@ Open **http://127.0.0.1:5173** in a browser.
 
 **Restart the API after updating the code.** An API process started before this change still answers `/health` and `/river/...` but returns 404 for `/` and `/dashboard`. The page then shows "API connected" with a data error.
 
-On Windows, Python's HTTP server can bind a port that another process already holds, so a second copy on 8765 does not fail but is not reached. To use another port, run the API with `--port 8766` and start the frontend with `API_PROXY_TARGET=http://127.0.0.1:8766`.
+The Vite proxy target is set to `http://127.0.0.1:8766` in `frontend/.env.local`; the frontend does not call the legacy API on port 8765.
 
 ### Configuration (`frontend/.env.example`)
 
@@ -985,7 +981,7 @@ On Windows, Python's HTTP server can bind a port that another process already ho
 |---|---|---|
 | `VITE_API_BASE_URL` | `/api` | Where the page sends requests. `/api` goes through the Vite dev/preview proxy, so the API needs no CORS headers. |
 | `VITE_POLL_SECONDS` | `60` | Refresh interval in real mode (minimum 30). |
-| `API_PROXY_TARGET` | `http://127.0.0.1:8765` | Used only by the Vite server, not exposed to the page: where the Python API listens. |
+| `API_PROXY_TARGET` | `http://127.0.0.1:8766` | Used only by the Vite server, not exposed to the page: where the current Python API listens. |
 
 No credentials are needed or used. Anything prefixed `VITE_` is compiled into the public bundle, so never put a secret there.
 
@@ -1029,7 +1025,7 @@ No new evidence, risk or state logic was added. The generator writes the River A
 
 | Step | Existing component |
 |---|---|
-| Row validation (NaN/inf, timestamps, station id), QC (70–80 m range, 72.0 m fill value, 1 m spikes), freshness, trend, recent quality | `RiverMonitoringAgent` through `RiverEvidenceService` (simulated mode), judged at the **wall clock** |
+| Row validation (NaN/inf, timestamps, station id), QC (70â€“80 m range, 72.0 m fill value, 1 m spikes), freshness, trend, recent quality | `RiverMonitoringAgent` through `RiverEvidenceService` (simulated mode), judged at the **wall clock** |
 | Evidence gate, reverification policy, evidence layer | `run_river_workflow`, `capability_control`, `evidence_layer` |
 | Risk and disaster state | `assess_flood_risk`, `evaluate_state` (persistence rules unchanged) |
 
@@ -1040,10 +1036,10 @@ No new evidence, risk or state logic was added. The generator writes the River A
 
 | Scenario | Fabricated river | Weather file | What the existing engines decide (start NORMAL unless noted) |
 |---|---|---|---|
-| `stable` | about 73.40 m, ±0.01 m | light rain | LOW, stays **NORMAL** |
+| `stable` | about 73.40 m, Â±0.01 m | light rain | LOW, stays **NORMAL** |
 | `slowly-rising` | +0.12 m/h below warning | heavy, intensifying | HIGH (R5 + R11), **ALERT** at the first reading |
-| `rapidly-rising` | +0.3–0.4 m/h through warning to danger | extreme | CRITICAL, **ALERT** then **EMERGENCY** after 30 min (2 observations) |
-| `falling` (start EMERGENCY) | −0.2 m/h, receding from above warning | easing | MODERATE then LOW, **RECOVERY** after about 2 h. In RECOVERY, `propose_evacuation_plan` and `request_human_emergency_authorization` are denied by state (`CAPABILITY_DENIED`) |
+| `rapidly-rising` | +0.3â€“0.4 m/h through warning to danger | extreme | CRITICAL, **ALERT** then **EMERGENCY** after 30 min (2 observations) |
+| `falling` (start EMERGENCY) | âˆ’0.2 m/h, receding from above warning | easing | MODERATE then LOW, **RECOVERY** after about 2 h. In RECOVERY, `propose_evacuation_plan` and `request_human_emergency_authorization` are denied by state (`CAPABILITY_DENIED`) |
 
 In every scenario and state, `real_world_authorization` is `RESTRICTED` and real-world capabilities are denied with `EVIDENCE_SIMULATED`. The page also refuses a live-simulation response that isn't labelled `SIMULATED LIVE`, or that carries any real-world permission.
 
@@ -1056,7 +1052,7 @@ python -m pytest tests/test_river_simulation.py -q
 
 | Field | Real mode | Simulated mode |
 |---|---|---|
-| River level | **Stale.** NWDP is reachable and verified, but its latest Upper Anicut reading was months old (71.999 m, 01 Sep 2026, ~55 days). Shown as "Last known reading — NOT current", struck through. | Simulated value, labelled |
+| River level | **Stale.** NWDP is reachable and verified, but its latest Upper Anicut reading was months old (71.999 m, 01 Sep 2026, ~55 days). Shown as "Last known reading â€” NOT current", struck through. | Simulated value, labelled |
 | River trend chart | Last 48 h of the stale snapshot, with QC-rejected 72.0 m fill values marked | Scenario series |
 | Temperature, rainfall 3/6/24 h, hourly chart | **Live** Open-Meteo model values (past hours are model estimates, later hours forecasts; not gauge data) | Fabricated |
 | Risk | `INDETERMINATE` (evidence stale), confidence NONE | Scenario result (e.g. CRITICAL) |
@@ -1098,23 +1094,23 @@ python -m pytest tests/test_river_simulation.py -q
 | | Upper Anicut | Musiri |
 |---|---|---|
 | Rows / accepted after QC | 25,453 / 13,086 | 22,009 / 8,113 |
-| Rejected | 7,459 out of range (1–3 m gauge-height values in 2021; ~1,070 m corruption), 4,059 × 72.0 m fill, 636 spikes, 134 stuck, 79 NaN | 11,284 × 81.17 m fill, 1,541 out of range, 870 stuck, 7 spikes, 194 NaN |
+| Rejected | 7,459 out of range (1â€“3 m gauge-height values in 2021; ~1,070 m corruption), 4,059 Ã— 72.0 m fill, 636 spikes, 134 stuck, 79 NaN | 11,284 Ã— 81.17 m fill, 1,541 out of range, 870 stuck, 7 spikes, 194 NaN |
 | Latest accepted reading | 74.900 m, 30 Dec 2025 05:00 IST (**STALE, ~304 days**) | 81.010 m, 13 Dec 2025 16:00 IST (**STALE**) |
 | Hourly completeness | 30.2 %, 1,091 gaps > 3 h | 18.9 %, 1,201 gaps > 3 h |
 
 - **NWDP 2026 feed:** a single read-only query on 30 Oct 2026 found nothing newer than 01 Sep 2026 05:00 among the 5 stations sampled. Upper Anicut's latest record is `72`, the fill value.
-- **Musiri → Upper Anicut is NOT verified.** The two stations are on the same main stem, 16 km apart in a straight line, and the zero-gauge level falls downstream. But Musiri's level changes do not correlate with Upper Anicut's at any lag from 0 to 24 h (best r = −0.139, 596 pairs; the acceptance rule is |r| ≥ 0.3). So Musiri is not used in forecasts or risk. Upper Anicut is a regulated weir pool, which can mask upstream changes.
+- **Musiri â†’ Upper Anicut is NOT verified.** The two stations are on the same main stem, 16 km apart in a straight line, and the zero-gauge level falls downstream. But Musiri's level changes do not correlate with Upper Anicut's at any lag from 0 to 24 h (best r = âˆ’0.139, 596 pairs; the acceptance rule is |r| â‰¥ 0.3). So Musiri is not used in forecasts or risk. Upper Anicut is a regulated weir pool, which can mask upstream changes.
 
 ### Forecast validation
 - **Models:** persistence (the reference), a 6-h moving average, a 6-h linear trend, and a ridge autoregression on the recent level changes. All are plain Python.
-- **Samples:** a sample needs every input hour (t−5 h to t) and the target to be measured readings. Nothing is interpolated.
+- **Samples:** a sample needs every input hour (tâˆ’5 h to t) and the target to be measured readings. Nothing is interpolated.
 - **Split:** chronological, 70/15/15, with an embargo of H + 30 h between parts.
 - **Model choice:** the model and its ridge penalty are chosen on validation; the test part is used once.
-- **Intervals:** the 5–95 % residual quantiles from validation.
-- **Publishing:** a horizon is published only if the chosen model beats persistence by at least 2 % MAE on validation **and** test, and its interval covers at least 80 % of test values. The 2 % margin exists because on a pure random walk, ±0.5 % "wins" happen by chance.
-- **Fresh inputs:** a number is produced only from fresh (≤ 3 h) and complete inputs.
+- **Intervals:** the 5â€“95 % residual quantiles from validation.
+- **Publishing:** a horizon is published only if the chosen model beats persistence by at least 2 % MAE on validation **and** test, and its interval covers at least 80 % of test values. The 2 % margin exists because on a pure random walk, Â±0.5 % "wins" happen by chance.
+- **Fresh inputs:** a number is produced only from fresh (â‰¤ 3 h) and complete inputs.
 
-Results on the real export (test period roughly Jun–Dec 2025, ~770–880 test samples per horizon):
+Results on the real export (test period roughly Junâ€“Dec 2025, ~770â€“880 test samples per horizon):
 
 | Horizon | Persistence test MAE | Best other model (test MAE, skill) | Published? |
 |---|---|---|---|
@@ -1154,7 +1150,7 @@ The portal runs CKAN 2.11, so it has the standard, publicly documented **CKAN Ac
 **Verification** (`src/river_sources.py`). The data count as verified only if every check passes:
 - **Identity:** resource ID, dataset ID and resource name match the config; the DataStore resource ID matches.
 - **Format:** required fields are present; the level field declares metres.
-- **Content:** at least one record; every record's station name, agency, coordinates (±0.001°) and gauge zero (±0.001 m) match the config.
+- **Content:** at least one record; every record's station name, agency, coordinates (Â±0.001Â°) and gauge zero (Â±0.001 m) match the config.
 - **Time:** timestamps parse, and none are more than 1 h later than the retrieval time (this catches timezone errors).
 
 Verification proves where the data came from. QC and freshness then judge the values and how current they are.
@@ -1165,7 +1161,7 @@ Verification proves where the data came from. QC and freshness then judge the va
 
 **What was observed on 2026-10-13:**
 - **Freshness:** the resource's `last_modified` is updated daily, but its newest rows for every station are from late May / early June 2026, and the newest Upper Anicut row is 03-06-2026 21:00 IST.
-- **Corruption:** many values are still corrupted (151–350 m), alternating with about 71.7–71.9 m.
+- **Corruption:** many values are still corrupted (151â€“350 m), alternating with about 71.7â€“71.9 m.
 - **Result:** the agent reports `VERIFIED_SOURCE_STALE`, `STALE` freshness and `SUSPECT` recent quality, with `current_evidence_usable: false`. This is the correct and safe outcome.
 
 **Limitations:**
@@ -1178,12 +1174,12 @@ Verification proves where the data came from. QC and freshness then judge the va
 | Section | Keys |
 |---|---|
 | `station` | `station_id`, `provider_station_name`, `agency`, `river`, `latitude`, `longitude`, `rl_zero_gauge_m`, `timestamp_utc_offset` + `timestamp_offset_status` (`ASSUMED`), `data_datum` (`reduced_level`/`gauge_height`) + `data_datum_status` |
-| `live` | `enabled`, `api_base_url` (https only), `allowed_hosts`, `dataset_id`, `resource_id`, `resource_name`, `station_field`, `time_field`, `level_field`, `records_to_fetch` (1–1000), `timeout_seconds` [connect, read], `max_attempts` (1–10), `backoff_seconds`, `coordinate_tolerance_deg`, `rl_zero_tolerance_m` |
+| `live` | `enabled`, `api_base_url` (https only), `allowed_hosts`, `dataset_id`, `resource_id`, `resource_name`, `station_field`, `time_field`, `level_field`, `records_to_fetch` (1â€“1000), `timeout_seconds` [connect, read], `max_attempts` (1â€“10), `backoff_seconds`, `coordinate_tolerance_deg`, `rl_zero_tolerance_m` |
 | `historical` / `simulated` | Data file paths, plus station metadata or station ID |
 | top level | `qc_path`, `thresholds_path` (`null` = none configured), `max_age_hours`, `trend_window_hours`, `quality_window_hours`, `suspect_fraction`, `cross_check` {`enabled`, `paths`, `tolerance_m`} |
 | `outputs` | `snapshot_dir`, `audit_log`, `evidence` |
 
-When the 2026–2030 resource is superseded (for example, a 2031–2035 file), update `resource_id` and `resource_name` from the portal. Verification will fail until you do, so a silent mismatch is impossible.
+When the 2026â€“2030 resource is superseded (for example, a 2031â€“2035 file), update `resource_id` and `resource_name` from the portal. Verification will fail until you do, so a silent mismatch is impossible.
 
 ## Architecture
 
@@ -1220,14 +1216,14 @@ timestamp,station_id,river_level_m,source_type
 | Column | Required | Rules |
 |---|---|---|
 | `timestamp` | yes | When the level was **observed**. ISO 8601 **with** a timezone (`Z` or `+05:30`), converted to UTC. Naive times are rejected. |
-| `station_id` | yes | 1–64 characters: letters, digits, `_ . -`. |
+| `station_id` | yes | 1â€“64 characters: letters, digits, `_ . -`. |
 | `river_level_m` | yes | Finite number. Empty, non-numeric, `NaN` and `inf` values are rejected. **They are never replaced with 0.** The valid range is decided by quality control (below). |
 | `source_type` | yes | `simulated`, `historical` or `live`. Anything else is rejected. |
 | `retrieved_at` | no | When the value was **retrieved** (timezone-aware). It must not be earlier than `timestamp`. |
 
 Other columns are ignored with an `EXTRA_COLUMNS` warning. Exact duplicates are reduced to one row with a warning. **Conflicting duplicates** (same station and time, different values) are all rejected. Out-of-order rows are sorted and flagged.
 
-## Real data: CWC telemetry (2021–2025)
+## Real data: CWC telemetry (2021â€“2025)
 
 ### The file
 
@@ -1254,7 +1250,7 @@ The adapter only changes the format:
 
 **Assumptions** (recorded as `"status": "ASSUMED"` in the metadata):
 - **Timezone:** the export's timestamps have no timezone. They are interpreted as **IST (+05:30)**; use `--utc-offset` to change this. Verify it with the data provider.
-- **Datum:** values are copied in metres as reported. Readings around 71–75 m with `RL_of_zeroGauge` = 72.6 m suggest the values are **reduced levels**, not gauge heights, but the file does not say so. The agent does not convert them.
+- **Datum:** values are copied in metres as reported. Readings around 71â€“75 m with `RL_of_zeroGauge` = 72.6 m suggest the values are **reduced levels**, not gauge heights, but the file does not say so. The agent does not convert them.
 
 ### What the data looks like: telemetry quality findings
 
@@ -1263,12 +1259,12 @@ These findings come from inspecting the Upper Anicut series:
 | Finding | Evidence | Handling |
 |---|---|---|
 | 79 `NaN` values | text `NaN` in the value column | rejected as `NON_NUMERIC_LEVEL`; never 0 |
-| Values of 1–3 m in Jan–Mar 2021 | alternating ~1.0 / ~2.98, far below the gauge zero of 72.6 m | rejected by the range check |
-| Values of 76–1070 m | 7,459 readings outside 70–80 m; the decimal part stays the same while the whole-metre part jumps (e.g. 102.859, 608.87, 1029.859) | rejected by the range check |
+| Values of 1â€“3 m in Janâ€“Mar 2021 | alternating ~1.0 / ~2.98, far below the gauge zero of 72.6 m | rejected by the range check |
+| Values of 76â€“1070 m | 7,459 readings outside 70â€“80 m; the decimal part stays the same while the whole-metre part jumps (e.g. 102.859, 608.87, 1029.859) | rejected by the range check |
 | Exactly **72.0 m**, 4,059 times | runs of identical 72.000 m readings up to 1,084 h long, plus single 72.0 readings among 73.0x m values | treated as a **fill value** (`invalid_values_m`) |
-| In-range jumps by whole metres | e.g. 71.98 ↔ 89.87 within an hour (Jun 2024) | spike check, `max_jump_m` 1.0 |
-| No credible high-water readings | every smooth run (6+ hourly readings changing < 0.3 m/h) stays within 71.0–75.2 m; Aug–Oct 2022 is almost entirely corrupted | high levels in this file **cannot** be verified |
-| Gaps | 72 gaps longer than 24 h, the longest Sep 2021 → May 2022 | freshness and trend become unavailable |
+| In-range jumps by whole metres | e.g. 71.98 â†” 89.87 within an hour (Jun 2024) | spike check, `max_jump_m` 1.0 |
+| No credible high-water readings | every smooth run (6+ hourly readings changing < 0.3 m/h) stays within 71.0â€“75.2 m; Augâ€“Oct 2022 is almost entirely corrupted | high levels in this file **cannot** be verified |
+| Gaps | 72 gaps longer than 24 h, the longest Sep 2021 â†’ May 2022 | freshness and trend become unavailable |
 
 Result over the whole record: **13,220 of 25,374 numeric readings (52%) pass QC.** The rest are rejected and counted, never corrected.
 
@@ -1284,7 +1280,7 @@ Result over the whole record: **13,220 of 25,374 numeric readings (52%) pass QC.
 
 The rules run in order, for each station, on data known at the reference time:
 1. **Placeholder:** a value listed in `invalid_values_m` (compared at 3 decimals) is rejected (`PLACEHOLDER_VALUE`).
-2. **Range:** a value outside `valid_min_m`–`valid_max_m` is rejected (`OUT_OF_RANGE`).
+2. **Range:** a value outside `valid_min_m`â€“`valid_max_m` is rejected (`OUT_OF_RANGE`).
 3. **Spike** (only if `max_jump_m` is set): the value is compared with the **median of up to 5 earlier in-range readings from the preceding 6 h**. If it differs by more than `max_jump_m`, it is rejected (`SPIKE`).
    - Only past readings are used, so replay stays causal.
    - The references are raw readings, not just accepted ones, so the check cannot lock itself out. A genuine sustained step is held back for about 3 readings, then accepted.
@@ -1313,7 +1309,7 @@ python -m src.river_monitoring_agent --input data/cwc/upper_anicut_hourly_2021_2
 
 | `--as-of` (IST) | Result |
 |---|---|
-| 2025-12-30 06:00 | 74.9 m at 05:00 IST, `FRESH`, change −0.004 m over 3 h, recent quality `ACCEPTABLE` (0 of 17 rejected). `PARTIAL` only because no thresholds are configured. |
+| 2025-12-30 06:00 | 74.9 m at 05:00 IST, `FRESH`, change âˆ’0.004 m over 3 h, recent quality `ACCEPTABLE` (0 of 17 rejected). `PARTIAL` only because no thresholds are configured. |
 | 2024-06-06 12:00 | 71.982 m, but recent quality `SUSPECT` (12 of 24 rejected), so `PARTIAL`. |
 | 2022-10-05 12:00 (flood season) | Latest accepted reading is from 8 days earlier (`STALE`); all 22 readings in the last 24 h were rejected (`SUSPECT`). |
 | (no `--as-of`) | `STALE`, because the file ends on 30-12-2025. |
@@ -1389,9 +1385,9 @@ python -m pytest tests/test_river_real_data.py -v     # regression on real CWC d
 | `test_evidence_reverification.py` | 9 | Conflict policy, audited reverification request |
 | `test_river_workflow.py` | 28 | No injected conflicts; value-driven conflicts; all four scenarios; `NORMAL` cannot reverify; live verified/stale/outage; live conflict resolved by re-fetch plus independent source; primary changed; outage during re-check; conflicting source can't be its own tie-breaker; audit failure revokes permissions; capability classification; CLI |
 | `test_dashboard_api.py` | 31 | Routes and the endpoint index; whitelisted query values (bad mode/scenario/state, unknown parameters, `path=` attempts) give 400; no write route (POST is 405); real mode verified-fresh, stale and outage (never a historical fallback); weather failure shown and redacted; the adapter matches the workflow exactly (same assessment ID, decision ID and decision reasons); the real state record is read but never written, and an invalid or wrong-scope record falls back to NORMAL visibly; simulated mode is labelled and matches the scenario; weather hours split into estimates and forecasts; the missing-weather scenario invents nothing; the flood-cycle sequence; no absolute paths in output; the sanitizer keeps URLs, routes and units; audit events included; engine failure is a structured 500; caching, one computation under concurrent requests, cache expiry; `include_evidence` changes no decision |
-| `test_disaster_state_manager.py` | 106 | Sampling: duplicate timestamps (including a single EMERGENCY reading that used to confirm itself), bunched and irregular readings, the spacing and gap limits at their edges, large gaps and a delayed feed that can no longer complete recovery, escalation never held back by gaps, out-of-order readings, idempotent re-evaluation, restart from a saved record (identical to an uninterrupted run) and after an outage, invalid records and record files, invalid sampling config, simulated improvement cannot de-escalate a real record. Each transition (NORMAL→ALERT, ALERT→EMERGENCY on a second observation, EMERGENCY→RECOVERY, RECOVERY→NORMAL, ALERT→NORMAL); escalation not delayed by recovery timers; evidence gaps restart de-escalation; stale, conflicting, missing, edited and malformed evidence and records; simulated or historical evidence cannot change a real state; real scope needs fresh verified live evidence; unsupported and unbacked requested transitions; forged risk assessments; inputs not shared; decisions unaffected and EMERGENCY grants nothing; audit failures revert transitions; every outcome audited; re-evaluation and mixed conditions do not oscillate; the full cycle has exactly four transitions; invalid configuration; existing scenarios; CLI state file round trip and tamper refusal; atomic save; bounded history |
+| `test_disaster_state_manager.py` | 106 | Sampling: duplicate timestamps (including a single EMERGENCY reading that used to confirm itself), bunched and irregular readings, the spacing and gap limits at their edges, large gaps and a delayed feed that can no longer complete recovery, escalation never held back by gaps, out-of-order readings, idempotent re-evaluation, restart from a saved record (identical to an uninterrupted run) and after an outage, invalid records and record files, invalid sampling config, simulated improvement cannot de-escalate a real record. Each transition (NORMALâ†’ALERT, ALERTâ†’EMERGENCY on a second observation, EMERGENCYâ†’RECOVERY, RECOVERYâ†’NORMAL, ALERTâ†’NORMAL); escalation not delayed by recovery timers; evidence gaps restart de-escalation; stale, conflicting, missing, edited and malformed evidence and records; simulated or historical evidence cannot change a real state; real scope needs fresh verified live evidence; unsupported and unbacked requested transitions; forged risk assessments; inputs not shared; decisions unaffected and EMERGENCY grants nothing; audit failures revert transitions; every outcome audited; re-evaluation and mixed conditions do not oscillate; the full cycle has exactly four transitions; invalid configuration; existing scenarios; CLI state file round trip and tamper refusal; atomic save; bounded history |
 | `test_authorization_boundary.py` | 59 | Evidence that aged after production, readings from the future and unverifiable ages are denied at decision time, in both entry points; `execute_if_authorized` never runs a real-world capability; a late audit failure revokes every real-world decision; forged, copied and mismatched assessments; malformed assessments; forged assessments against stale, simulated and conflicting evidence; bare or tampered `RESOLVED` reverification; genuine reverification still clears; edited and ID-less evidence fails integrity; valid evidence is permitted only pending human approval; state gate first; legacy calls; audit records computed eligibility; workflow cannot be talked into eligibility; legitimate workflow paths unchanged |
-| `test_evidence_hardening.py` | 96 | Wrong types, missing fields, nulls and malformed nested evidence fail closed; malformed reverification and conflict counts; every simulation marker; forged or truthy eligibility; raising/truthy loggers; workflow on malformed service output; risk engine cannot mutate inputs or decisions, and output claiming authority is rejected; stale/missing/conflicting/malformed → INDETERMINATE; audit redaction and failure recording |
+| `test_evidence_hardening.py` | 96 | Wrong types, missing fields, nulls and malformed nested evidence fail closed; malformed reverification and conflict counts; every simulation marker; forged or truthy eligibility; raising/truthy loggers; workflow on malformed service output; risk engine cannot mutate inputs or decisions, and output claiming authority is rejected; stale/missing/conflicting/malformed â†’ INDETERMINATE; audit redaction and failure recording |
 | `test_evidence_layer.py` | 53 | Complete records for fresh verified data; deterministic IDs; stale live CWC data and historical fallback never current; future-dated rows, future/inverted timestamps, missing/invalid/implausible levels rejected; API timeouts and connection errors kept as `UNAVAILABLE` evidence; HTTP retry then success; conflict without an independent source stays unresolved with the contradicting record linked; conflict resolved by re-fetch plus independent source (human approval only); bounded retries (attempt log, audit per attempt, uncertainty preserved); success on the second attempt; `max_attempts` clamped; the three simulated reverification outcomes; simulated evidence never authorizes in any state; state policy still applies; the layer can only deny (a forged "sufficient" layer cannot override the gate); an insufficient or crashing layer withdraws real-world permissions; C6 needs C1 even when the gate is eligible; audit events present and audit failures make evidence insufficient; weather is model output, stale, future, implausible, negative, location/mode/time mismatch, unavailable is not zero; weather claims link contradicting records; thresholds never presented as official; configurable limits; dashboard block |
 | `test_risk_assessment.py` | 65 | Config validation; every category through the eight risk scenarios; rising trends; forecast window (never partly summed); stale, missing and conflicting evidence; thresholds absent; invalid inputs and engine errors fail safe; simulated vs real vs historical labelling; weather mode mismatch and time alignment; audit event and audit failure; risk never changes permissions or the disaster state; deterministic IDs; both CLIs |
 | `test_simulation_clock.py` | 27 | Replays are judged at their replay time: all four reverification scenarios in all four disaster states under a wall clock 17 days after the simulated data (no spurious `EVIDENCE_STALE_AT_DECISION`, outcomes unchanged, real-world actions still denied); `run_simulated_scenario` defaults to the simulated time; risk scenario and flood-cycle sequence independent of the wall clock; stale scenarios stay stale; live decisions still use the real clock (evidence that ages after production is denied) and ignore a replay time; historical replay never authorizes |
@@ -1402,9 +1398,9 @@ All tests are offline. Live API responses are replaced by fixtures shaped like t
 
 | Field | Category | Meaning |
 |---|---|---|
-| `agent_name` | – | Always `RiverMonitoringAgent`. |
-| `status` | – | `OK`: fresh latest reading, trend available, thresholds evaluated, recent quality `ACCEPTABLE` with **no** rejected readings in the quality window, and no rejected rows with an unknown time. `PARTIAL`: a usable reading exists but at least one of these fails (see `warnings`). `DATA_UNAVAILABLE`: no usable reading; every measurement is `null`. **`OK` describes completeness, not reliability.** Check `data_quality.evidence_grade`. |
-| `location` | – | Study site (Upper Anicut coordinates, timezone). |
+| `agent_name` | â€“ | Always `RiverMonitoringAgent`. |
+| `status` | â€“ | `OK`: fresh latest reading, trend available, thresholds evaluated, recent quality `ACCEPTABLE` with **no** rejected readings in the quality window, and no rejected rows with an unknown time. `PARTIAL`: a usable reading exists but at least one of these fails (see `warnings`). `DATA_UNAVAILABLE`: no usable reading; every measurement is `null`. **`OK` describes completeness, not reliability.** Check `data_quality.evidence_grade`. |
+| `location` | â€“ | Study site (Upper Anicut coordinates, timezone). |
 | `station_id` | observed | Station evaluated. |
 | `source` / `input_file` | provenance | Source description (taken from the station metadata if given), CSV path and SHA-256. |
 | `station_metadata` | provenance | Contents of `--station-metadata` (station attributes, raw file hash, timezone/datum assumptions), or `null`. |
@@ -1415,27 +1411,27 @@ All tests are offline. Live API responses are replaced by fixtures shaped like t
 | `level_change_m`, `rate_of_change_m_per_hour` | derived | Copied from `trend`. `null` if unavailable. |
 | `trend` | derived | `status`, `method`, `baseline_*`, `latest_*`, `duration_hours`, `direction`, `observations_in_window`, `reason`. Uses accepted readings only. |
 | `freshness` | derived | `status`, `reference_time`, `reference_mode`, `max_age_hours`, `age_minutes`/`age_hours`, retrieval info, `reason`. |
-| `data_quality` | – | Whole-file row counts (`rows_read`, `valid_rows`, `rejected_rows`, `rejected_rows_without_time`, duplicates, conflicts, out of order); `excluded_after_reference_time`; `station_observations_used` (accepted by QC); `qc` (settings and counts per rule); `recent_quality`; `source_types_present`, `evidence_grade`, `is_simulated`, `is_verified_live` (always `false`), `verification_status` (always `UNVERIFIED`). |
+| `data_quality` | â€“ | Whole-file row counts (`rows_read`, `valid_rows`, `rejected_rows`, `rejected_rows_without_time`, duplicates, conflicts, out of order); `excluded_after_reference_time`; `station_observations_used` (accepted by QC); `qc` (settings and counts per rule); `recent_quality`; `source_types_present`, `evidence_grade`, `is_simulated`, `is_verified_live` (always `false`), `verification_status` (always `UNVERIFIED`). |
 | `threshold_status` | interpretation | `BELOW_WARNING`, `AT_OR_ABOVE_WARNING`, `AT_OR_ABOVE_DANGER` or `UNKNOWN`. |
 | `threshold_evaluation` | interpretation | Thresholds used, their reference, the level compared and `based_on_stale_data`. |
 | `station_summaries` | observed | Latest QC-accepted reading for **every** station in the file. |
-| `field_categories` | – | Which fields are observed, derived or interpretation. |
-| `errors` / `warnings` | – | `{code, severity, field, message}`. Rejected rows and QC rejections known at the reference time, **most recent first**, at most 50 of each (a `*_TRUNCATED` warning gives the total). Older rejections are listed for transparency but only those inside the quality window affect `status`. |
-| `data_notes` | – | Provenance and limitation notes. |
+| `field_categories` | â€“ | Which fields are observed, derived or interpretation. |
+| `errors` / `warnings` | â€“ | `{code, severity, field, message}`. Rejected rows and QC rejections known at the reference time, **most recent first**, at most 50 of each (a `*_TRUNCATED` warning gives the total). Older rejections are listed for transparency but only those inside the quality window affect `status`. |
+| `data_notes` | â€“ | Provenance and limitation notes. |
 
 `evidence_grade` is one of `SIMULATED`, `HISTORICAL`, `UNVERIFIED_LIVE`, `MIXED_UNVERIFIED` or `UNAVAILABLE`. `VERIFIED_LIVE` is reserved for a future verified source and is **never** produced now.
 
 ## Freshness policy
 
-- Age = reference time − **observation** timestamp.
-- An observation is `FRESH` if its age is ≤ `max_age_hours` (default **3 h**, a prototype choice); otherwise it is `STALE`. With no accepted reading, the status is `UNAVAILABLE`.
+- Age = reference time âˆ’ **observation** timestamp.
+- An observation is `FRESH` if its age is â‰¤ `max_age_hours` (default **3 h**, a prototype choice); otherwise it is `STALE`. With no accepted reading, the status is `UNAVAILABLE`.
 - Stale readings are still reported, with a `STALE_OBSERVATION` warning, `status` set to `PARTIAL` and the threshold comparison marked `based_on_stale_data`.
 - Missing, rejected or unavailable evidence is never treated as safe.
 
 ## Trend method
 
 The latest accepted reading is compared with the **earliest accepted** reading inside the preceding window (default 3 h). With fewer than 2 readings in the window, or a zero-duration interval, the trend is `UNAVAILABLE`. It is never reported as 0.
-Simulated example: (3.35 − 2.80) m over 3 h = 0.1833 m/h. Real example (as of 30-12-2025 06:00 IST): −0.004 m over 3 h.
+Simulated example: (3.35 âˆ’ 2.80) m over 3 h = 0.1833 m/h. Real example (as of 30-12-2025 06:00 IST): âˆ’0.004 m over 3 h.
 
 ## Threshold configuration
 
@@ -1451,7 +1447,7 @@ No official Upper Anicut warning or danger levels are built in, and **none are i
 - **`datum`:** `gauge_height` or `reduced_level`. If it differs from the data's datum (`station.data_datum` in the service config, or `--data-datum`), the result is `UNKNOWN` with a `THRESHOLD_DATUM_MISMATCH` warning, and no comparison is made.
 - **Missing entry:** a station with no entry gets `UNKNOWN`.
 - **Using it:** set `thresholds_path` in `config/river_agent.json` to the file.
-Thresholds must be on the same datum as the data. These readings appear to be reduced levels (around 72–75 m), so thresholds expressed as gauge heights would need `RL_of_zeroGauge` (72.6 m) added. Confirm this with the provider.
+Thresholds must be on the same datum as the data. These readings appear to be reduced levels (around 72â€“75 m), so thresholds expressed as gauge heights would need `RL_of_zeroGauge` (72.6 m) added. Confirm this with the provider.
 `config/river_thresholds.example.json` holds **made-up TEST values** for the simulated station only.
 
 ## Historical replay
@@ -1482,6 +1478,11 @@ Thresholds must be on the same datum as the data. These readings appear to be re
    - upstream reservoir release data;
    - basin rainfall (gauges, or IMD gridded data) instead of a single model grid cell;
    - a hydrologist's review of the risk breakpoints and the river response lag;
-   - validation against past high-water events in the 2021–2025 record before any value is treated as more than a prototype.
+   - validation against past high-water events in the 2021â€“2025 record before any value is treated as more than a prototype.
 8. **Not yet implemented:** trust scoring.
-9. **State-manager validation:** the transition conditions and persistence periods need hydrologist review and testing against past high-water events (the 2021–2025 record) before they mean more than prototype behaviour. See [Disaster State Manager](#disaster-state-manager).
+9. **State-manager validation:** the transition conditions and persistence periods need hydrologist review and testing against past high-water events (the 2021â€“2025 record) before they mean more than prototype behaviour. See [Disaster State Manager](#disaster-state-manager).
+# CWC Upper Anicut LSTM forecasting
+
+The active forecast module uses the existing CWC ingestion and QC path (`src.cwc_adapter` and `src.hydro_analysis`). Training consumes only QC-accepted measured Upper Anicut observations from `data/cwc/`. Windows are formed only within runs of exactly hourly observations; missing hours and long gaps are not interpolated. The data are split chronologically 70/15/15, and MinMaxScaler is fit only on training samples. The validation-selected 12-hour LSTM predicts one hour ahead; +3, +6, +12 and +24 hour horizons recursively feed predictions back into the input window. Persistence remains only as an evaluation baseline.
+
+See [the runbook](FORECAST.md) for training, authenticated gauge batches, historical replay, deployment limits and tests.

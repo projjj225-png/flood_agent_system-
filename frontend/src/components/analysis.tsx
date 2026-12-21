@@ -24,17 +24,18 @@ export function DataSourcesStrip({ doc, analysis, analysisError }: {
   const h = hist?.analysis;
   const f = analysis?.forecast;
   const horizons = f?.evaluation?.horizons ?? [];
-  const predictions = (f?.live ?? []).filter((x) => x.status === "FORECAST" && isNum(x.predicted_level_m));
+  const predictions = (doc.lstm_forecast?.live ?? []).filter((x) => x.published && x.valid_for && Date.parse(x.valid_for)>Date.now() && x.status === "FORECAST" && isNum(x.predicted_level_m));
   return (
     <section aria-label="River data sources">
       <h2 className="strip-heading">River data sources (shown separately, never mixed)</h2>
       <div className="kpis" role="list">
         <article className="kpi" role="listitem">
           <h3>NWDP live feed</h3>
-          <p className={`kpi-value ${r?.level?.role === "LAST_KNOWN_NOT_CURRENT" ? "is-stale" : ""}`}>
-            {isNum(r?.level?.value_m) ? fmtNum(r?.level?.value_m, "m", 3) : <span className="muted">No valid reading</span>}
+          <p className={`kpi-value ${r?.freshness?.status !== "FRESH" ? "is-stale" : ""}`}>
+            {r?.freshness?.status === "FRESH" && isNum(r?.level?.value_m)
+              ? fmtNum(r.level.value_m, "m", 3) : <span className="muted">NO CURRENT RIVER OBSERVATION</span>}
           </p>
-          <p className="kpi-note">Observed {fmtTime(r?.level?.observed_at)} · {fmtAge(r?.freshness?.age_hours)}</p>
+          <p className="kpi-note">{r?.freshness?.status === "FRESH" ? "Observed" : "Last known measured level"} {fmtTime(r?.level?.observed_at)} · {fmtAge(r?.freshness?.age_hours)}</p>
           <div className="kpi-badges"><Badge tone={live.tone}>{live.text}</Badge></div>
         </article>
         <article className="kpi" role="listitem">
@@ -53,7 +54,7 @@ export function DataSourcesStrip({ doc, analysis, analysisError }: {
           {predictions.length ? predictions.map((x) => (
             <p key={x.horizon_hours} className="kpi-note">+{x.horizon_hours} h: <strong>{fmtNum(x.predicted_level_m, "m", 3)}</strong> ({fmtNum(x.interval_m?.[0], "", 3)}–{fmtNum(x.interval_m?.[1], "m", 3)})</p>
           )) : <p className="kpi-value muted">{analysis ? "No forecast" : analysisError ? "Unavailable" : "Loading…"}</p>}
-          {analysis && <p className="kpi-note">{horizons.filter((x) => x.published).length} of {horizons.length} horizons beat persistence in validation{f?.input?.status && f.input.status !== "FRESH" ? `; inputs ${f.input.status.toLowerCase()}` : ""}</p>}
+          {analysis && <p className="kpi-note">{horizons.filter((x) => x.published).length} of {horizons.length} {horizons.every(h=>h.selected_model==="lstm")?"LSTM":"baseline"} horizons passed validation</p>}
           <div className="kpi-badges"><Badge tone="info">MODEL PREDICTION</Badge></div>
         </article>
       </div>
@@ -63,14 +64,12 @@ export function DataSourcesStrip({ doc, analysis, analysisError }: {
 
 function StationSummary({ st }: { st: AnalysisStation }) {
   const a = st.analysis;
-  const stale = a?.freshness?.status !== "FRESH";
   return (
     <div className="card">
       <span className="eyebrow">{st.role === "primary" ? "Primary station" : "Upstream candidate"}</span>
       <h3>{st.station_id} <span className="muted">({st.source_name})</span></h3>
       <p>
         <Badge tone="neutral">HISTORICAL CWC DATA</Badge>{" "}
-        <Badge tone={stale ? "warn" : "ok"}>{a?.freshness?.status ?? "UNKNOWN"}</Badge>{" "}
         {st.load?.identity?.verified ? <Badge tone="ok">identity verified</Badge> : <Badge tone="danger">identity NOT verified</Badge>}
       </p>
       {a?.latest ? (
@@ -79,7 +78,6 @@ function StationSummary({ st }: { st: AnalysisStation }) {
           <Field label="Rows in file">{st.load?.rows_read ?? "—"} · {period(st.load?.first_observed_at, st.load?.last_observed_at)}</Field>
           <Field label="Valid readings">{a.accepted_readings ?? "—"} · {period(a.record?.period?.[0], a.record?.period?.[1])}</Field>
           <Field label="Observation time">{fmtTime(a.latest.observed_at)}</Field>
-          <Field label="Evidence age">{fmtAge(a.freshness?.age_hours)}</Field>
           <Field label="Rejected readings">{a.rejected_readings ?? "—"} (never used; never set to zero)</Field>
           <Field label="Rejected because">{Object.entries(a.rejected_by_reason ?? {}).map(([k, v]) => `${humanize(k)} ${v}`).join(" · ") || "—"}</Field>
           <Field label="Completeness">{pct(a.completeness?.overall)} of hourly slots · {a.gaps?.count ?? "—"} gaps &gt; {a.gaps?.threshold_hours ?? 3} h</Field>
@@ -139,7 +137,7 @@ export function StationComparisonSection({ doc }: { doc: AnalysisDoc }) {
         <>
           {rel.verdict !== "VERIFIED" && (
             <div className="alert" role="alert">
-              <strong>Upstream relationship NOT verified.</strong> {rel.reason} {a?.upstream_candidate} is therefore not used in forecasts or risk.
+              <strong>Upstream relationship NOT verified.</strong> {rel.reason} {a?.upstream_candidate} is therefore not used in forecasts or risk decisions on this dashboard. The separate multivariate experiment uses masked upstream observations.
             </div>
           )}
           <dl className="fields">
@@ -163,8 +161,8 @@ export function StationComparisonSection({ doc }: { doc: AnalysisDoc }) {
 export function AnalysisSections({ doc }: { doc: AnalysisDoc }) {
   return (
     <>
-      <HistoricalAnalysisSection doc={doc} />
       <ForecastSection doc={doc} />
+      <HistoricalAnalysisSection doc={doc} />
       <StationComparisonSection doc={doc} />
     </>
   );

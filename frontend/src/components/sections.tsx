@@ -28,7 +28,7 @@ export function KpiCards({ doc }: { doc: DashboardDoc }) {
   const rain = weather?.rainfall ?? {};
   const temp = weather?.current?.values?.temperature_2m;
   const persisted = state?.persisted;
-  const shownState = persisted?.available ? persisted.state : state?.state_used_for_capability_checks;
+  const shownState = persisted?.available ? persisted.state : doc.mode === "real" ? "UNVERIFIED" : state?.state_used_for_capability_checks;
   return (
     <div className="kpis" role="list">
       <article className="kpi" role="listitem">
@@ -91,7 +91,7 @@ export function KpiCards({ doc }: { doc: DashboardDoc }) {
           {persisted?.available ? "Persisted state" :
             state?.state_basis === "SCENARIO_START_STATE" ? "Scenario start state (simulated)" :
             state?.state_basis === "SIMULATION_SESSION_RECORD" ? "Simulation session state (in memory, never saved)" :
-              "No persisted record — NORMAL assumed for checks"}
+              "No verified state record"}
           {state?.evaluation?.proposed_state && state.evaluation.proposed_state !== state.evaluation.current_state &&
             <> · proposed next: <strong>{state.evaluation.proposed_state}</strong></>}
         </p>
@@ -307,7 +307,7 @@ export function RiverSection({ doc }: { doc: DashboardDoc }) {
       {r?.is_simulated && <SimulatedBanner text={`These river readings are fabricated test values for station ${r.station_id ?? "UPPER_ANICUT_TEST"}. They are not measurements of the Cauvery.`} />}
       {!r?.is_simulated && fresh && fresh !== "FRESH" && isNum(r?.level?.value_m) && (
         <div className="alert" role="alert">
-          <strong>{fresh}: NOT CURRENT CONDITIONS.</strong> The latest valid reading in the {riverSourceName(r?.source_label)} was observed {fmtTime(r?.level?.observed_at)} and is {fmtAge(r?.freshness?.age_hours)}. It is shown for reference only; no current reading is available and none is substituted.
+          <strong>{fresh}: NOT CURRENT CONDITIONS.</strong> NO CURRENT RIVER OBSERVATION. Last known measured level follows. The latest valid reading in the {riverSourceName(r?.source_label)} was observed {fmtTime(r?.level?.observed_at)} and is {fmtAge(r?.freshness?.age_hours)}. It is shown for reference only; no current reading is available and none is substituted.
         </div>
       )}
       <div className="grid-2">
@@ -364,12 +364,12 @@ export function RiverSection({ doc }: { doc: DashboardDoc }) {
 
 // ---- Risk -------------------------------------------------------------------------
 
-export function RiskSection({ doc }: { doc: DashboardDoc }) {
+export function RiskSection({ doc, title="Risk assessment" }: { doc: DashboardDoc; title?:string }) {
   const k = doc.risk;
-  if (!k) return <Section id="risk" title="Risk assessment"><Unavailable>No risk assessment.</Unavailable></Section>;
+  if (!k) return <Section id="risk" title={title}><Unavailable>No risk assessment.</Unavailable></Section>;
   const q = k.evidence_quality;
   return (
-    <Section id="risk" title="Risk assessment"
+    <Section id="risk" title={title}
       subtitle={`Deterministic rule-based assessment · mode ${k.assessment_mode ?? "—"} · reference ${fmtTime(k.reference_time)}`}
       badges={<>{k.is_simulated && <Badge tone="sim">SIMULATED</Badge>}</>}>
       <div className="risk-head">
@@ -461,18 +461,18 @@ export function StateSection({ doc }: { doc: DashboardDoc }) {
                   ? <>Simulated scenario: no persisted record. It starts from <strong>{s?.state_used_for_capability_checks}</strong>.</>
                   : s?.state_basis === "SIMULATION_SESSION_RECORD"
                   ? <>Real-time simulation: the session carries its own simulated-scope record in memory. It is never written to the real state record. This tick was checked in <strong>{s?.state_used_for_capability_checks}</strong>.</>
-                  : <>No valid persisted real-state record{p?.problem ? <> ({p.problem})</> : ""}. Capability checks use <strong>NORMAL</strong>, the most restrictive state.</>}
+                  : <>No valid persisted real-state record{p?.problem ? <> ({p.problem})</> : ""}. State is UNVERIFIED. The restrictive permission policy remains active.</>}
               </Unavailable>}
-          <p className="small">State used for this run's capability checks: <strong>{s?.state_used_for_capability_checks ?? "—"}</strong> ({humanize(s?.state_basis)})</p>
+          {(p?.available || doc.is_simulated) && <p className="small">State used for this run's capability checks: <strong>{s?.state_used_for_capability_checks ?? "—"}</strong> ({humanize(s?.state_basis)})</p>}
         </div>
         <div className={`card ${accepted ? "card-accent" : ""}`}>
           <span className="eyebrow">This evaluation (proposed, not saved)</span>
-          <p className="transition">
+          {!doc.is_simulated && !p?.available && e?.outcome !== "ACCEPTED" ? <p>UNVERIFIED</p> : <p className="transition">
             <Badge tone={STATE_TONE[e?.current_state ?? ""] ?? "unknown"}>{e?.current_state ?? "—"}</Badge>
             <span aria-hidden="true">→</span>
             <Badge tone={STATE_TONE[e?.resulting_state ?? ""] ?? "unknown"}>{e?.resulting_state ?? "—"}</Badge>
             <Badge tone={accepted ? "ok" : e?.outcome === "INSUFFICIENT_EVIDENCE" || e?.outcome === "EVALUATION_FAILED" ? "danger" : "neutral"}>{humanize(e?.outcome)}</Badge>
-          </p>
+          </p>}
           <dl className="fields compact">
             <Field label="Condition">{e?.condition ?? "—"}</Field>
             <Field label="Proposed next">{e?.proposed_state ?? "none"}</Field>
@@ -576,7 +576,8 @@ export function EvidenceSection({ doc }: { doc: DashboardDoc }) {
           <li key={k}><Badge tone={EVIDENCE_CLASS_TONE[k] ?? "neutral"}
             title={e.class_descriptions?.[k]}>{humanize(k)} × {n}</Badge></li>))}
       </ul>
-      {!!e.deny_reasons?.length && <p>Deny reasons: <CodeList items={e.deny_reasons} tone="danger" /></p>}
+      {!!e.deny_reasons?.length && <div className="small"><strong>Deny reasons:</strong>
+        <CodeList items={e.deny_reasons} tone="danger" /></div>}
 
       <h3>Claims</h3>
       <table className="table">

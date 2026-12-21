@@ -329,7 +329,7 @@ def records_to_normalized_csv(records: list[dict[str, Any]], live: dict[str, Any
         rows.append((record.get("_id") if isinstance(record.get("_id"), int) else 0,
                      (iso, station_id, level_text, "live",
                       retrieved_at.astimezone(timezone.utc).isoformat())))
-    rows.sort(key=lambda item: item[0])  # provider insertion order (_id), oldest first
+    rows.sort(key=lambda item: (item[1][0], item[0]))  # normalized station time, then provider ID
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(NORMALIZED_HEADER)
@@ -356,12 +356,31 @@ def fetch_live_snapshot(live: dict[str, Any], station: dict[str, Any], snapshot_
     try:
         resource_payload, _, resource_raw = client.call(
             "resource_show", {"id": live["resource_id"]})
-        search_payload, retrieved_at, search_raw = client.call("datastore_search", {
+        params = {
             "resource_id": live["resource_id"],
             "filters": json.dumps({live["station_field"]: station["provider_station_name"]}),
             "sort": "_id desc",
             "limit": live["records_to_fetch"],
-        })
+        }
+        search_payload, retrieved_at, search_raw = client.call("datastore_search", params)
+        result = search_payload.get("result") or {}
+        records = result.get("records") or []
+        total = result.get("total")
+        extra_pages = {}
+        # Dates are DD-MM-YYYY text. Scan every filtered page before sorting.
+        while records and isinstance(total,int) and len(records) < total:
+            if total > 100000:
+                raise LiveSourceError("PAGINATION", "Station query exceeds bounded scan")
+            offset = len(records)
+            page, retrieved_at, raw = client.call("datastore_search",
+                {**params, "limit":1000, "offset":offset})
+            part = page.get("result") or {}
+            batch = part.get("records") or []
+            if (not batch or part.get("resource_id") != live["resource_id"]
+                    or part.get("total") != total or batch[0]["_id"] >= records[-1]["_id"]):
+                raise LiveSourceError("PAGINATION", "Inconsistent NWDP pagination")
+            records.extend(batch)
+            extra_pages[f"datastore_search_{offset}"] = raw
     except LiveSourceError as exc:
         exc.attempts = client.attempts  # type: ignore[attr-defined]
         raise
@@ -378,7 +397,7 @@ def fetch_live_snapshot(live: dict[str, Any], station: dict[str, Any], snapshot_
     snapshot_path = snapshot_dir / f"{station_id.lower()}_live_{stamp}.csv"
     snapshot_path.write_bytes(csv_text.encode("utf-8"))
     raw_paths = {}
-    for name, raw in (("resource_show", resource_raw), ("datastore_search", search_raw)):
+    for name, raw in (("resource_show", resource_raw), ("datastore_search", search_raw), *extra_pages.items()):
         path = snapshot_dir / f"{station_id.lower()}_live_{stamp}_{name}.json"
         path.write_bytes(raw)
         raw_paths[name] = path.as_posix()
@@ -393,3 +412,11 @@ def fetch_live_snapshot(live: dict[str, Any], station: dict[str, Any], snapshot_
         "station_id": station_id,
         "retrieved_at": retrieved_at,
     }
+
+
+def cache_still_valid(evidence, elapsed):
+    freshness = evidence.get("freshness") or {}
+    if freshness.get("status") != "FRESH":
+        return True
+    age = freshness.get("age_hours")
+    return age is not None and 0 <= age and age + elapsed/3600 < freshness.get("max_age_hours",3)

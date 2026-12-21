@@ -45,7 +45,7 @@ def live_cfg(**overrides):
 def verify(records=None, resource=None, fields=None, retrieved_at=RETRIEVED, **live_overrides):
     return verify_live_payloads(
         resource or resource_show_payload(),
-        datastore_payload(real_records() if records is None else records, fields),
+        datastore_payload(real_records() if records is None else records, fields, total=1696),
         live_cfg(**live_overrides), STATION, retrieved_at)
 
 
@@ -141,15 +141,15 @@ def test_unparseable_timestamps_fail_verification():
 
 # ---- conversion -------------------------------------------------------------
 
-def test_conversion_preserves_text_and_orders_by_id():
+def test_conversion_preserves_text_and_orders_by_time():
     records = [record(3, "03-06-2026 21:00", "NaN"), record(2, "03-06-2026 20:00", "71.721"),
                record(1, "bad time", "71.7")]
     text = records_to_normalized_csv(records, live_cfg(), STATION, "UPPER_ANICUT", RETRIEVED)
     lines = text.strip().split("\n")
     assert lines[0] == "timestamp,station_id,river_level_m,source_type,retrieved_at"
-    assert lines[1].startswith("bad time,UPPER_ANICUT,71.7,live,")
-    assert lines[2] == "2026-06-03T20:00:00+05:30,UPPER_ANICUT,71.721,live,2026-10-13T08:00:00+00:00"
-    assert lines[3].split(",")[2] == "NaN"  # never turned into 0
+    assert lines[3].startswith("bad time,UPPER_ANICUT,71.7,live,")
+    assert lines[1] == "2026-06-03T20:00:00+05:30,UPPER_ANICUT,71.721,live,2026-10-13T08:00:00+00:00"
+    assert lines[2].split(",")[2] == "NaN"  # never turned into 0
 
 
 # ---- HTTP retries and failures ----------------------------------------------
@@ -253,3 +253,15 @@ def test_fetch_live_snapshot_outage_reports_attempts(tmp_path):
 def test_synthetic_records_helper_is_newest_first():
     rows = synthetic_records(datetime(2026, 10, 13, 13, 0, tzinfo=IST), ["74.9", "74.91"])
     assert rows[0]["Data Acquisition Time"] == "13-10-2026 13:00"
+
+
+def test_station_pagination(tmp_path):
+    rows = real_records()
+    session = FakeSession({
+        "resource_show":[FakeResponse(200,resource_show_payload())],
+        "datastore_search":[FakeResponse(200,datastore_payload(page,total=len(rows)))
+                            for page in (rows[:10],rows[10:])]})
+    snap = fetch_live_snapshot(CONFIG["live"],STATION,tmp_path,session=session,clock=lambda:RETRIEVED)
+    assert session.calls[-1][1]["offset"]==10
+    assert snap["verification"]["records_received"]==30
+    assert len(snap["raw_paths"])==3

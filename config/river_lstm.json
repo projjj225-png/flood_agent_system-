@@ -1,0 +1,18 @@
+{
+  "station_id": "UPPER_ANICUT",
+  "source": "QC-accepted measured observations from data/cwc/ via src.hydro_analysis",
+  "output_dir": "outputs/river_lstm",
+  "window_hours": 24,
+  "horizons_hours": [1, 3, 6, 12, 24],
+  "lookback_windows": [6, 12, 24, 48],
+  "cpu_threads": 2,
+  "epochs": 30,
+  "early_stopping_patience": 5,
+  "learning_rate": 0.001,
+  "seed": 42,
+  "minimum_test_pairs_for_publication": 100,
+  "minimum_validation_pairs_for_publication": 100,
+  "minimum_training_samples": 300,
+  "minimum_skill_vs_persistence": 0.02,
+  "minimum_test_interval_coverage": 0.8
+}

@@ -92,7 +92,7 @@ describe("real mode with stale evidence", () => {
 
   it("explains the state basis and that nothing is saved", () => {
     expect(t).toContain("No valid persisted real-state record");
-    expect(t).toContain("NORMAL , the most restrictive state");
+    expect(t).toContain("State is UNVERIFIED");
     expect(t).toContain("The dashboard never saves a state record");
   });
 
@@ -181,9 +181,11 @@ describe("no real-world actions", () => {
   it("has only read-only controls", () => {
     const html = renderToStaticMarkup(<App />) + render(realStale) + render(simulated) + render(simulatedLive);
     const buttons = [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => text(m[1]).trim());
-    // Mode switch and a read-only reload (shown as "Loading…" before the first fetch).
-    expect(buttons.sort()).toEqual(["Loading…", "Real CWC Data", "Real-Time River Simulation", "Simulated demo"]);
-    expect(html).not.toMatch(/<form|method="post"|type="submit"|<a\s/i);
+    expect(buttons).toHaveLength(2);
+    expect([...html.matchAll(/<button[^>]*aria-label="([^"]+)"/g)].map(m=>m[1])).toEqual(["Menu","Refresh data"]);
+    const links=[...html.matchAll(/<a [^>]*href="([^"]+)"/g)].map(m=>m[1]);
+    expect(links).toEqual(["#overview","#agent-monitoring","#river-forecasting","#evidence-and-trust","#risk-assessment","#disaster-states","#capability-control","#historical-evaluation","#model-performance","#audit-logs"]);
+    expect(html).not.toMatch(/<form|method="post"|type="submit"|<a (?!href="#)/i);
     // No control is labelled as an action. (The page's own safety notice mentions
     // evacuation and dispatch as things it cannot do, so only labels are checked.)
     for (const label of buttons)
@@ -324,7 +326,8 @@ describe("first-page River monitoring card", () => {
   it("real mode keeps the CWC evidence display", () => {
     const t = river(realStale);
     expect(t).toContain(real.river.station_id);
-    expect(t).toContain(fmtNum(real.river.level.value_m, "m", 3));
+      expect(t).toContain("NO CURRENT RIVER OBSERVATION");
+      expect(t).toContain("Last known measured level");
     expect(t).toContain("Last known reading — NOT current");
     expect(t).toMatch(/[\d.]+ days old/);
     expect(t).toContain("Recent river level");
@@ -443,7 +446,7 @@ describe("historical analysis and model predictions", () => {
     const ua = real.analysis.stations.UPPER_ANICUT.analysis;
     expect(t).toContain("HISTORICAL DATA — NOT REAL-TIME");
     expect(t).toContain("HISTORICAL CWC DATA");
-    expect(t).toContain("STALE");
+    expect(t).not.toContain("Evidence age");
     expect(t).toContain(fmtTime(ua.latest.observed_at));
     expect(t).toContain(fmtNum(ua.latest.level_m, "m", 3));
     expect(t).toContain("Placeholder value");
@@ -452,10 +455,10 @@ describe("historical analysis and model predictions", () => {
   it("shows the models against persistence and publishes nothing that does not beat it", () => {
     expect(t).toContain("MODEL PREDICTION");
     expect(t).toContain("0 of 5 horizons pass validation");
-    for (const name of ["Ridge autoregression (6 h)", "Moving average (6 h)"]) expect(t).toContain(name);
-    expect(t).toContain("NOT PUBLISHED");
-    expect(t).toContain("Failed");
-    expect(t).toContain("NO LIVE FORECAST");
+    expect(t).toContain("Persistence");
+    expect(t).not.toContain("NOT PUBLISHED");
+    expect(t).toContain("Operational eligibility");
+    expect(t).not.toContain("NO LIVE FORECAST");
     for (const f of real.forecast.live) expect(f.predicted_level_m).toBeNull();
     expect(t).not.toMatch(/MODEL PREDICTION \d+\.\d{3} m/);   // no predicted level anywhere
   });
@@ -468,8 +471,9 @@ describe("historical analysis and model predictions", () => {
 
   it("shows a published horizon's prediction with its interval, labelled", () => {
     const pub = analysisPublished as Record<string, any>;
-    const shown = show(parse(analysisPublished));
     const first = pub.forecast.live[0];
+    expect(show(parse(analysisPublished))).not.toContain(`${fmtNum(first.predicted_level_m, "m", 3)} MODEL PREDICTION`);
+    const shown = text(renderToStaticMarkup(<HorizonCard h={pub.forecast.evaluation.horizons[0]} live={first} f={pub.forecast}/>));
     expect(shown).toContain(`${fmtNum(first.predicted_level_m, "m", 3)} MODEL PREDICTION`);
     expect(shown).toContain(fmtNum(first.interval_m[0], "", 3));
   });
@@ -507,7 +511,7 @@ describe("data sources strip and placement", () => {
     const t = strip(analysisReal as unknown as AnalysisDoc);
     expect(t).toContain("NWDP live feed");
     expect(t).toContain("STALE LIVE FEED");
-    expect(t).toContain(fmtNum(real.river.level.value_m, "m", 3));
+    expect(t).toContain("NO CURRENT RIVER OBSERVATION");
     expect(t).toContain(fmtTime(real.river.level.observed_at));
     expect(t).toContain("Local CWC export (UPPER_ANICUT)");
     expect(t).toContain("HISTORICAL CWC DATA");
@@ -516,20 +520,21 @@ describe("data sources strip and placement", () => {
     expect(t).toContain(`${hist.accepted_readings} valid readings`);
     expect(t).toContain("MODEL PREDICTION");
     expect(t).toContain("No forecast");
-    expect(t).toContain("0 of 5 horizons beat persistence");
+    expect(t).toContain("0 of 5 baseline horizons passed validation");
   });
 
   it("never fills the historical box with the live value while loading or on error", () => {
     const loading = strip(null);
     expect(loading).toContain("Loading…");
-    expect(loading.split(fmtNum(real.river.level.value_m, "m", 3)).length - 1).toBe(1);
+    expect(loading).toContain("NO CURRENT RIVER OBSERVATION");
+    expect(loading).not.toContain(fmtNum(real.river.level.value_m, "m", 3));
     expect(strip(null, "Cannot reach the API")).toContain("Cannot reach the API");
   });
 
   it("places the historical analysis directly after River monitoring", () => {
     const html = renderToStaticMarkup(<Dashboard doc={realStale as unknown as DashboardDoc}
       afterRiver={<AnalysisSections doc={analysisReal as unknown as AnalysisDoc} />} />);
-    const order = ["river", "historical", "forecast", "stations", "risk"]
+    const order = ["river", "forecast", "historical", "stations", "risk"]
       .map((id) => html.indexOf(`id="${id}-title"`));
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
@@ -553,18 +558,18 @@ describe("model predictions dashboard", () => {
   describe("stale inputs (the real export)", () => {
     const t = section(analysisReal);
 
-    it("shows the red no-live-forecast warning and labels results historical validation only", () => {
-      expect(t).toContain("NO LIVE FORECAST — INPUT DATA ARE STALE.");
+    it("separates archived validation from live freshness", () => {
+      expect(t).not.toContain("NO LIVE FORECAST");
       expect(t).toContain(fmtTime(real.forecast.input.latest_observed_at));
-      expect(t).toContain("HISTORICAL VALIDATION ONLY");
-      expect(t).toContain("historical validation only");
+      expect(t).toContain("Research evaluation");
+      expect(t).toContain("previously inspected");
     });
 
     it("draws the measured readings only, never a prediction", () => {
       const { measured, predicted } = forecastChartData(real.forecast);
       expect(predicted).toEqual([]);
       expect(measured.map((d) => d.measured)).toEqual(real.forecast.recent_measurements.points.map((p: any) => p.level_m));
-      expect(t).toContain("No prediction is drawn");
+      expect(t).not.toContain("NO CURRENT RIVER OBSERVATION");
       expect(t).not.toContain("MODEL PREDICTION (not a measurement)");
     });
 
@@ -582,16 +587,18 @@ describe("model predictions dashboard", () => {
         expect(s.status).toBe("NOT PUBLISHED");
         expect(s.details).toContain(h.reason);
       }
-      expect((t.match(/Not available/g) ?? []).length).toBe(5);
+      expect(t).not.toContain("NOT PUBLISHED");
       for (const h of ["+1 Hour", "+3 Hours", "+6 Hours", "+12 Hours", "+24 Hours"]) expect(t).toContain(h);
     });
 
-    it("compares the four models with the backend's test MAE values", () => {
+    it("compares only active models with the backend's test MAE values", () => {
       const rows = modelComparisonData(real.forecast);
       expect(rows.map((r) => r.horizon)).toEqual(["+1 h", "+3 h", "+6 h", "+12 h", "+24 h"]);
       real.forecast.evaluation.horizons.forEach((h: any, i: number) => {
-        for (const m of ["persistence", "moving_average_6h", "linear_trend_6h", "ridge_ar_6h"])
-          expect(rows[i][m]).toBe(h.models[m].test.mae_m);
+        for (const m of Object.keys(MODEL_NAMES)) {
+          if (h.models[m]) expect(rows[i][m]).toBe(h.models[m].test.mae_m);
+          else expect(rows[i][m]).toBeNull();
+        }
       });
       for (const r of modelComparisonData(real.forecast, true)) expect(r.persistence).toBeCloseTo(100);
       expect(t).toContain("Lower bars are better");
@@ -662,7 +669,7 @@ describe("forecast horizon cards", () => {
       expect(c).toContain("NOT PUBLISHED");          // large status
       expect(c).toContain("Forecast value");
       expect(c).toContain("Not available");
-      expect(c).toContain(MODEL_NAMES[h.selected_model]);
+      expect(c).toContain(MODEL_NAMES[h.selected_model] ?? h.selected_model);
       expect(c).toContain(`${(h.models[h.selected_model].test.mae_m * 100).toFixed(1)} cm`);
       expect(c).toContain("Validation");
       expect(c).toContain("Failed");
@@ -727,7 +734,7 @@ describe("forecast horizon cards", () => {
       expect(c).not.toContain("older than");
     }
     const section = text(renderToStaticMarkup(<ForecastSection doc={analysisReal as AnalysisDoc} />));
-    expect((section.match(/older than the configured freshness limit/g) ?? []).length).toBe(1);
+    expect(section).not.toContain("older than the configured freshness limit");
   });
 
   it("summarises the counts from the API, never hardcoded", () => {
@@ -760,10 +767,21 @@ describe("forecast horizon cards", () => {
     expect(horizonCounts(staleForecast)).toMatchObject({ published: 0, passedValidation: 5 });
   });
 
-  it("explains that the model was chosen on historical validation", () => {
-    const c = card(f, f.evaluation.horizons[0]);
+  it("explains that the LSTM uses historical QC-accepted observations", () => {
+    const c = card(f, {...f.evaluation.horizons[0],selected_model:"lstm"});
     expect(c).toContain("model-chip");
-    expect(c).toContain("Selected as the model with the lowest error on the historical validation period");
+    expect(c).toContain("trained on QC-accepted historical CWC observations");
     expect(c).toContain("not a live prediction");
   });
+});
+
+
+it("keeps historical inference separate from operational cards", () => {
+  const data=clone(analysisReal) as Record<string,any>;
+  for(const h of data.forecast.evaluation.horizons) h.selected_model="lstm";
+  data.forecast.evaluation.eligible_origins=[data.forecast.input.latest_observed_at];
+  const html=renderToStaticMarkup(<ForecastSection doc={data as AnalysisDoc}/>);
+  expect(html).toContain("Forecast origin (IST)");
+  expect(html).not.toContain("NOT PUBLISHED");
+  expect(html).not.toContain("NO LIVE FORECAST");
 });

@@ -1,3 +1,4 @@
+import { HistoricalRun } from "./historical";
 // Model predictions: graphical view of the backend's forecast validation
 // (/dashboard/analysis -> forecast). Every number comes from the backend response.
 // Safety: a predicted value is drawn only when the backend returned it as a published
@@ -5,7 +6,7 @@
 // joined to the measured line.
 import { useState } from "react";
 import {
-  Area, Bar, BarChart, CartesianGrid, ComposedChart, Legend, Line, ReferenceLine,
+  Bar, BarChart, CartesianGrid, ComposedChart, Legend, Line, ReferenceLine,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import type { AnalysisDoc, HorizonEvaluation, LiveForecast, ModelMetrics } from "../types";
@@ -15,13 +16,12 @@ import { Badge, Section, Unavailable } from "./common";
 type Forecast = NonNullable<AnalysisDoc["forecast"]>;
 
 export const MODEL_NAMES: Record<string, string> = {
+  ridge_ar_6h:"6h ridge autoregression", moving_average_6h:"6h moving average",
   persistence: "Persistence (no change)",
-  moving_average_6h: "Moving average (6 h)",
-  linear_trend_6h: "Linear trend (6 h)",
-  ridge_ar_6h: "Ridge autoregression (6 h)",
+  lstm: "Upper Anicut LSTM", moving_average:"6h moving average", ridge_ar:"Ridge autoregression",
 };
 const MODEL_COLORS: Record<string, string> = {
-  persistence: "#64748b", moving_average_6h: "#0e7490", linear_trend_6h: "#d97706", ridge_ar_6h: "#7c3aed",
+  moving_average:"#008676", ridge_ar:"#a65a16", persistence: "#64748b", lstm: "#2563eb",
 };
 const MEASURED_COLOR = "#0b2545";
 const PREDICTED_COLOR = "#2563eb";
@@ -124,45 +124,48 @@ export function horizonCounts(f?: Forecast) {
 
 // ---- charts -------------------------------------------------------------------------
 
-function ForecastChart({ f }: { f: Forecast }) {
-  const { measured, predicted } = forecastChartData(f);
-  if (!measured.length && !predicted.length) return <Unavailable>No measured readings to plot.</Unavailable>;
-  const levels = [...measured.map((d) => d.measured), ...predicted.flatMap((d) => [d.predicted, ...(d.range ?? [])])];
-  const lo = Math.min(...levels), hi = Math.max(...levels), pad = Math.max(0.05, (hi - lo) * 0.15);
-  const latest = measured.length ? measured[measured.length - 1].t : null;
-  return (
-    <figure className="chart" aria-label="River level: measured readings and model predictions">
-      <ResponsiveContainer width="100%" height={300}>
-        <ComposedChart margin={{ top: 8, right: 20, bottom: 28, left: 8 }}>
-          <CartesianGrid strokeDasharray="3 3" />
-          <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} allowDuplicatedCategory={false}
-                 tickFormatter={(t: number) => fmtShort(new Date(t).toISOString())} fontSize={11}
-                 label={{ value: "Time (IST)", position: "insideBottom", offset: -18, fontSize: 12 }} />
-          <YAxis domain={[Math.floor((lo - pad) * 100) / 100, Math.ceil((hi + pad) * 100) / 100]} fontSize={11}
-                 tickFormatter={(v: number) => v.toFixed(2)}
-                 label={{ value: "River level (m)", angle: -90, position: "insideLeft", fontSize: 12 }} />
-          <Tooltip labelFormatter={(t: number) => `${fmtShort(new Date(t).toISOString())} IST`}
-                   formatter={(v: number | number[], name: string) =>
-                     [Array.isArray(v) ? `${fmtNum(v[0], "", 3)} – ${fmtNum(v[1], "m", 3)}` : fmtNum(v, "m", 3), name]} />
-          <Legend verticalAlign="top" height={30} />
-          {latest !== null && <ReferenceLine x={latest} stroke="#0f172a" strokeDasharray="4 2"
-                                             label={{ value: "Latest measurement", position: "insideTopLeft", fontSize: 11 }} />}
-          <Line data={measured} dataKey="measured" name="Measured level (CWC, QC-accepted)" stroke={MEASURED_COLOR}
-                strokeWidth={2} dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />
-          {predicted.length > 0 && <Area data={predicted} dataKey="range" name="90% prediction range (model)"
-                                         fill={PREDICTED_COLOR} fillOpacity={0.15} stroke="none" isAnimationActive={false} />}
-          {predicted.length > 0 && <Line data={predicted} dataKey="predicted" name="MODEL PREDICTION (not a measurement)"
-                                         stroke={PREDICTED_COLOR} strokeWidth={2} strokeDasharray="6 4"
-                                         dot={{ r: 4, fill: "#fff", strokeWidth: 2 }} isAnimationActive={false} />}
-        </ComposedChart>
-      </ResponsiveContainer>
-      <figcaption>
-        {predicted.length
-          ? <>Solid line: measured readings. Dashed line and open circles: model predictions at +{predicted.map((d) => d.horizon).join(", +")} h, with the shaded 90% range. Predictions are not joined to the measurements.</>
-          : <>Measured readings only ({f.recent_measurements?.window_hours ?? 72} h up to {fmtTime(f.input?.latest_observed_at)}). <strong>No prediction is drawn</strong>: no forecast is available from these inputs.</>}
-      </figcaption>
-    </figure>
-  );
+function TestActualPredictedChart({ f }: { f: Forecast }) {
+  const points = (f.evaluation?.test_series ?? []).map((p) => ({
+    t: epoch(p.time), actual: p.actual_m, predicted: p.predicted_m,
+  })).filter((p) => p.t !== null && isNum(p.actual) && isNum(p.predicted));
+  if (!points.length) return <Unavailable>No LSTM test predictions are available.</Unavailable>;
+  return <figure className="chart" aria-label="Historical test observations compared with LSTM predictions">
+    <ResponsiveContainer width="100%" height={280}>
+      <ComposedChart data={points} margin={{ top: 8, right: 16, bottom: 28, left: 8 }}>
+        <CartesianGrid strokeDasharray="3 3" />
+        <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]}
+          tickFormatter={(t: number) => fmtShort(new Date(t).toISOString())} fontSize={11} />
+        <YAxis label={{ value: "River level (m)", angle: -90, position: "insideLeft", fontSize: 12 }} />
+        <Tooltip labelFormatter={(t: number) => fmtTime(new Date(t).toISOString())}
+          formatter={(v: number, name: string) => [fmtNum(v, "m", 3), name]} />
+        <Legend />
+        <Line dataKey="actual" name="Historical measured CWC test value" stroke={MEASURED_COLOR} dot={false} isAnimationActive={false} />
+        <Line dataKey="predicted" name="Historical LSTM test prediction" stroke={PREDICTED_COLOR} strokeDasharray="6 4" dot={false} isAnimationActive={false} />
+      </ComposedChart>
+    </ResponsiveContainer>
+    <figcaption>Held-out historical test period. Predictions are model output, not measurements.</figcaption>
+  </figure>;
+}
+
+export function FuturePredictionsChart({ f }: { f: Forecast }) {
+  const points = drawablePredictions(f).map((p) => ({ t: epoch(p.valid_for), level: p.predicted_level_m, horizon: p.horizon_hours }))
+    .filter((p) => p.t !== null && isNum(p.level));
+  if (!points.length) return <Unavailable>NO CURRENT RIVER OBSERVATION. Future LSTM forecasts are unavailable until measured input is fresh, complete, and eligible for publication.</Unavailable>;
+  return <figure className="chart" aria-label="Future LSTM river-level predictions">
+    <ResponsiveContainer width="100%" height={260}>
+      <ComposedChart data={points} margin={{ top: 8, right: 16, bottom: 28, left: 8 }}>
+        <CartesianGrid strokeDasharray="3 3" />
+        <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]}
+          tickFormatter={(t: number) => fmtShort(new Date(t).toISOString())} fontSize={11} />
+        <YAxis label={{ value: "Predicted level (m)", angle: -90, position: "insideLeft", fontSize: 12 }} />
+        <Tooltip labelFormatter={(t: number) => fmtTime(new Date(t).toISOString())}
+          formatter={(v: number) => [fmtNum(v, "m", 3), "LSTM prediction"]} />
+        <Legend />
+        <Line dataKey="level" name="LSTM prediction (not measured)" stroke={PREDICTED_COLOR} strokeDasharray="6 4" dot={{ r: 4 }} isAnimationActive={false} />
+      </ComposedChart>
+    </ResponsiveContainer>
+    <figcaption>Only forecast horizons approved by model validation and freshness checks are drawn.</figcaption>
+  </figure>;
 }
 
 function ModelComparisonChart({ f }: { f: Forecast }) {
@@ -186,7 +189,7 @@ function ModelComparisonChart({ f }: { f: Forecast }) {
           <Tooltip formatter={(v: number, name: string) => [relative ? `${v.toFixed(1)}% of persistence` : `${fmtNum(v, "m", 4)} (${cm(v)})`, name]} />
           <Legend verticalAlign="top" height={30} />
           {relative && <ReferenceLine y={100} stroke="#0f172a" strokeDasharray="4 2" label={{ value: "persistence", position: "insideTopRight", fontSize: 11 }} />}
-          {Object.keys(MODEL_NAMES).map((m) => (
+          {Object.keys(MODEL_NAMES).filter(m=>data.some(r=>r[m]!=null)).map((m) => (
             <Bar key={m} dataKey={m} name={MODEL_NAMES[m]} fill={MODEL_COLORS[m]} isAnimationActive={false} />
           ))}
         </BarChart>
@@ -253,8 +256,8 @@ function AccuracyCards({ f }: { f: Forecast }) {
   );
 }
 
-const MODEL_HELP = "Selected as the model with the lowest error on the historical validation period. "
-  + "This is a validation result, not a live prediction.";
+const MODEL_HELP = "A validation score is not a live prediction. The LSTM was trained on QC-accepted historical CWC observations. "
+  + "Its operational predictions are shown only when that horizon passes validation and input freshness checks.";
 const hoursLabel = (n: number) => `+${n} ${n === 1 ? "Hour" : "Hours"}`;
 
 /** Small ring icon: the filled arc is the horizon's share of a day. */
@@ -275,6 +278,7 @@ export function HorizonCard({ h, live, f, defaultOpen = false }: {
   const [open, setOpen] = useState(defaultOpen);
   const state = horizonState(h, live, f);
   const model = h.selected_model;
+  const help = model === "lstm" ? MODEL_HELP : "Historical model comparison only";
   const test = model ? h.models?.[model]?.test : undefined;
   const checks = validationChecks(h);
   const validation = h.validation_status === "PUBLISHED" ? "Passed"
@@ -298,8 +302,8 @@ export function HorizonCard({ h, live, f, defaultOpen = false }: {
           : <span className="hz-na">Not available</span>}
       </div>
 
-      <div className="hz-model" title={MODEL_HELP}>
-        <span className="hz-k">Selected model <span className="hz-help" aria-label={MODEL_HELP}>ⓘ</span></span>
+      <div className="hz-model" title={help}>
+        <span className="hz-k">Selected model <span className="hz-help" aria-label={help}>ⓘ</span></span>
         <span className="model-chip">{modelName(model)}</span>
       </div>
 
@@ -358,51 +362,38 @@ export function HorizonSummary({ f }: { f: Forecast }) {
 
 // ---- section ------------------------------------------------------------------------
 
-export function ForecastSection({ doc }: { doc: AnalysisDoc }) {
+export function ForecastSection({ doc,performance=false }: { doc: AnalysisDoc,performance?:boolean }) {
   const f = doc.forecast;
-  if (!f) return <Section id="forecast" title="Model predictions (validated forecasts)"><Unavailable>No forecast in this response.</Unavailable></Section>;
+  if (!f) return <Section id="forecast" title={performance?"Checkpoint evaluation":"CWC observation playback"}><Unavailable>No forecast in this response.</Unavailable></Section>;
   const horizons = f.evaluation?.horizons ?? [];
+  const lstm = horizons.length>0 && horizons.every(h=>h.selected_model==="lstm");
   const published = horizons.filter((h) => h.validation_status === "PUBLISHED" || h.published).length;
-  const fresh = inputsFresh(f);
   const data = f.evaluation?.data;
   const testPeriod = horizons.find((h) => h.split?.periods?.test)?.split?.periods?.test;
   return (
-    <Section id="forecast" title="Model predictions (validated forecasts)"
-      subtitle={`${f.station_id ?? "—"} · four models compared against persistence · chronological validation`}
-      badges={<><Badge tone="info">MODEL PREDICTION</Badge><Badge tone={published ? "ok" : "neutral"}>{published} of {horizons.length} horizons pass validation</Badge></>}>
-      {!fresh && (
-        <div className="alert" role="alert">
-          <strong>NO LIVE FORECAST — INPUT DATA ARE {(f.input?.status ?? "UNAVAILABLE").toUpperCase()}.</strong>{" "}
-          The latest measured reading was made {fmtTime(f.input?.latest_observed_at)} and is {fmtAge(f.input?.age_hours)} (limit {fmtNum(f.input?.max_age_hours, "h", 0)}).
-          No prediction is made or drawn from it. Everything below is <strong>historical validation only</strong>.
-        </div>
-      )}
-      <p className="note"><strong>Model predictions are never CWC measurements</strong> and never change the risk level, the disaster state, permissions or emergency authorization.</p>
-
-      <h3>River level: measurements{fresh ? " and forecast" : ""}</h3>
-      <ForecastChart f={f} />
-
-      <h3>Which model predicts best? {!fresh && <Badge tone="neutral">HISTORICAL VALIDATION ONLY</Badge>}</h3>
-      <ModelComparisonChart f={f} />
-
-      <h3>How accurate is the selected model? {!fresh && <Badge tone="neutral">HISTORICAL VALIDATION ONLY</Badge>}</h3>
-      <AccuracyCards f={f} />
-
-      <h3>Forecast horizons</h3>
-      <HorizonSummary f={f} />
-      <div className="hz-grid">
-        {horizons.map((h) => <HorizonCard key={h.horizon_hours} h={h} f={f} live={f.live?.find((x) => x.horizon_hours === h.horizon_hours)} />)}
-      </div>
-
+    <Section id="forecast" title={performance?"Checkpoint evaluation":"CWC observation playback"}
+    subtitle={`${f.station_id ?? "—"} · ${lstm?"Upper Anicut LSTM":"Baseline models"} evaluated against Persistence · chronological validation`}
+      badges={<><Badge tone="info">MODEL PREDICTION</Badge>{!lstm && <Badge tone={published ? "ok" : "neutral"}>{published} of {horizons.length} horizons pass validation</Badge>}</>}>
+      {lstm ? <HistoricalRun view={performance?"model":"history"} origins={f.evaluation?.eligible_origins ?? []} horizons={horizons}/> :
+        <p className="alert">Legacy baseline evaluation. Connect to the updated backend to run historical inference.</p>}
+      <p className="note">{!lstm && "Research evaluation on previously inspected test data. Operational eligibility applies to the original checkpoint. "}Predictions never change the risk level, the disaster state, permissions or emergency authorization.</p>
+      {(performance||!lstm)&&<><details open={!lstm}>
+        <summary>Original evaluation ({published}/{horizons.length} eligible) &middot; {f.evaluation?.model_version ?? "legacy baselines"} &middot; {fmtTime(f.input?.latest_observed_at)}</summary>
+        {lstm && <TestActualPredictedChart f={f} />}
+        <h3>Test MAE against persistence</h3>
+        <ModelComparisonChart f={f} />
+        <AccuracyCards f={f} />
+        <ul>{horizons.map(h=><li key={h.horizon_hours}>{hoursLabel(h.horizon_hours)} &middot; {modelName(h.selected_model)} &middot; {h.reason}</li>)}</ul>
+      </details>
       <div className="info-box">
         <h4>How this forecast works</h4>
         <ul>
           <li>The models learn from <strong>{data?.accepted_readings ?? "—"} valid measured readings</strong> of the local CWC export ({fmtTime(data?.first)} – {fmtTime(data?.last)}); fill values, NaN and out-of-range readings are excluded.</li>
-          <li>The data are split by time: models train on the oldest 70%, are tuned on the next 15%, and are tested once on the newest 15% ({fmtShort(testPeriod?.[0])} – {fmtShort(testPeriod?.[1])}). The future is never used to predict the past.</li>
-          <li>Every model must beat <strong>persistence</strong> ("the level stays the same") by at least 2% on both the tuning and the test periods, and its 90% range must contain the measured level at least 80% of the time. Otherwise that horizon is not published.</li>
-          <li>Even a published model makes no prediction unless the latest measured reading is fresh (at most {fmtNum(f.input?.max_age_hours, "h", 0)} old) and the last 6 hours are complete.</li>
+          <li>The data are split by time: models train on the oldest 70%, are tuned on the next 15%, and are compared again on the newest 15% ({fmtShort(testPeriod?.[0])} – {fmtShort(testPeriod?.[1])}). The future is never used to predict the past.</li>
+          <li>The selected model is published only if it beats <strong>persistence</strong> by at least 2% MAE on both validation and test periods, its validation residual range covers at least 80% of test values, and the test period has enough samples.</li>
+
         </ul>
       </div>
-    </Section>
+    </>}</Section>
   );
 }

@@ -23,5 +23,12 @@ outputs/state/
 # Real-Time River Simulation: generated (fabricated) readings, rewritten every 5 minutes
 outputs/simulated_live/
 
+# Trained CWC LSTM checkpoint, scaler, and local evaluation report
+outputs/river_lstm/
+
 # Workflow audit logs written to outputs/
 outputs/*_audit.jsonl
+
+# Local verification tools and logs
+/.review/
+/tests-review.log

@@ -31,6 +31,7 @@ against the TEST thresholds in `config/river_thresholds.example.json`
 | `river_rising_below_warning.csv` | 2.20 → 2.70 m (+0.17 m/h) | rising-river-increasing-rain |
 | `river_above_danger.csv` | 3.70 → 4.40 m | simulated-high-risk |
 | `river_recession.csv` | 3.40 → 2.60 m (falling through the warning level) | recovery-after-high-water |
+| `river_rapid_rise.csv` | 2.40 → 3.60 m (+0.40 m/h) | Simulated demo rapid-rise scenario |
 
 `weather/*.json` files are Open-Meteo-shaped payloads (96 hourly steps from
 2026-10-09 00:00 IST, simulated retrieval 2026-10-10T12:00Z), parsed by the

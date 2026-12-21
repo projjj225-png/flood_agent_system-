@@ -102,7 +102,7 @@ def datastore_payload(records: list[dict], fields: list[str] | None = None,
                        for f in (fields or FIELD_IDS)],
             "records": records,
             "_links": {"start": "/api/3/action/datastore_search"},
-            "total": REAL_TOTAL_FOR_STATION if total is None else total,
+            "total": len(records) if total is None else total,
             "total_was_estimated": False,
         },
     }
