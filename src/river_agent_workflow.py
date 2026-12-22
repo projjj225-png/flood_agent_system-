@@ -658,6 +658,11 @@ def run_river_workflow(
     result["state_evaluation"] = state_result
     result["state_decision_id"] = state_result["state_decision_id"]
 
+    from src.trust_score import compute_trust_score
+    result["trust"] = compute_trust_score(result, now=decided_at)
+    if not audit_log.log(run_id, "trust_score_computed", trust=result["trust"]):
+        audit_log.write_errors.append("TRUST_AUDIT_WRITE_FAILED")
+
     stable = {k: v for k, v in result.items()
               if k not in ("run_id", "service_audit", "workflow_audit_log_path",
                            "risk_assessment", "state_evaluation", "evidence_layer")}
@@ -680,6 +685,8 @@ def run_river_workflow(
     result["workflow_audit_events_written"] = audit_log.events_written
     result["workflow_audit_write_errors"] = list(audit_log.write_errors)
     if audit_log.write_errors:
+        from src.trust_score import unavailable
+        result["trust"] = unavailable("WORKFLOW_AUDIT_INCOMPLETE")
         # An incomplete audit trail never leaves a real-world permission standing,
         # neither in the summary nor in the individual decisions.
         result["real_world_authorization"] = result["authorization"] = "RESTRICTED"

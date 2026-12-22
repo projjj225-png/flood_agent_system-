@@ -795,6 +795,7 @@ class DashboardService:
             "river": river_block(result, evidence, river_service or self.service,
                                  extra_roots),
             "risk": result.get("risk_assessment"),
+            "trust": result.get("trust"),
             "state": state_block(result, persisted, basis, record_problem,
                                  str(self.state_file) if self.state_file else None),
             "safety": safety_block(result),

@@ -20,7 +20,7 @@ is months old), real historical CWC telemetry 2021â€“2025, and simulated te
 
 - **historical CWC analysis and forecast validation**: Upper Anicut and Musiri from the raw 2021â€“2025 export, validated against persistence. No forecast horizon beats it, so none is published. See [Historical CWC analysis](#historical-cwc-analysis-and-forecast-validation).
 
-**Not implemented yet:** trust scoring.
+**Evidence trust scoring is implemented:** see [Evidence trust scoring](#evidence-trust-scoring).
 
 ## Project structure
 
@@ -545,6 +545,58 @@ python -m src.river_agent_workflow --mode live --state EMERGENCY --capability re
 Exit codes: `0` = done, `1` = evidence unavailable, `2` = config error or audit write failure.
 
 **Real data today:** the verified NWDP live data for Upper Anicut is months old, so `--mode live`/`auto` always ends `RESTRICTED` (`EVIDENCE_STALE`, â€¦). No independent second source for the real station is configured (`reverification.independent_paths` is empty), so a conflict on real data can never be `RESOLVED`. It stays restricted until a genuine independent source is added.
+
+## Evidence trust scoring
+
+`src/trust_score.py` computes an explainable 0-100 evidence-reliability score from the
+validated river, weather and traffic records. The shared workflow returns `trust`, audits
+`trust_score_computed`, and the dashboard API carries the same object in real, simulated
+and simulated-live modes. The Overview shows the score; Evidence and Trust shows agent
+contributions, factor explanations, active caps and session history for the same rubric.
+Older API documents without a score display Unavailable, not zero.
+
+**Meaning:** evidence reliability at the evaluation time, not flood danger, a probability,
+or a measurement of an agent's long-term reputation. A trustworthy road-closure report
+can accompany CRITICAL flood risk. Scores never grant permissions, change hazard
+categories, or move the disaster state. Existing evidence gates and human-approval
+requirements remain authoritative.
+
+Configuration: `config/trust_scoring.json` (versioned prototype rubric).
+
+| Weight group | Values |
+|---|---|
+| Agents | River 50%, weather 30%, traffic 20% |
+| Factors | Provenance 20%, freshness 20%, quality 20%, completeness 15%, consistency 15%, timestamps 10% |
+| Bands | HIGH >=80; MODERATE >=60; LOW >=30; VERY_LOW below 30 |
+
+Each factor is scored from 0-100. An agent's weighted factor sum is capped at 29 if its
+evidence is invalid. Overall uncapped score = sum(agent score * agent weight); missing
+agents contribute zero and weights are never redistributed. The final score is the
+minimum of that sum and every applicable cap: missing river 29; unusable/stale/conflicting
+river 59; missing or unusable supporting agent 79; historical scope 49; incomplete evidence
+audit 29. The response includes uncapped scores, factor weights/contributions and reasons.
+
+- Freshness is recomputed from timestamps against the workflow clock, rather than trusting
+  a FRESH label. Freshness credit declines linearly from 100 to 50 within the allowed age;
+  expired or invalid times receive zero. Traffic age uses retrieval time, not observation time.
+- Completeness checks provenance, time, value and validation coverage. River values must be
+  finite numbers. Weather is explicitly numerical model output; traffic is provider-reported.
+- Traffic quality measures known route conditions, including BLOCKED and severe congestion.
+  Hazard conditions themselves do not reduce trust. Missing/uncertain route evidence does.
+- Unresolved river conflicts reduce consistency and cap the total. A validated resolution
+  can restore consistency. Source, scope and time mismatches are explained in the breakdown.
+- Simulation can score highly for internally reliable test evidence, but is always labelled
+  SIMULATED EVIDENCE and never becomes permission for a real action. Historical scores
+  are labelled and capped. Unknown scope, malformed inputs/configuration, or a failed
+  evidence layer produce UNAVAILABLE with a null score.
+- An audit failure anywhere in the workflow invalidates the returned trust score and the
+  existing workflow audit safeguards still revoke real-world permissions/state changes.
+
+Validation: `python -m pytest tests/test_trust_score.py`; `npm test` and `npm run build`
+inside `frontend/`. The JSON UI fixture is generated from the real simulated workflow.
+The weights and bands are engineering assumptions, not calibrated correctness probabilities.
+Update the rubric version when changing its interpretation; no historical reputation model
+or cross-session trust-history database is implemented.
 
 ## Risk Assessment Engine
 
@@ -1521,7 +1573,7 @@ Thresholds must be on the same datum as the data. These readings appear to be re
    - basin rainfall (gauges, or IMD gridded data) instead of a single model grid cell;
    - a hydrologist's review of the risk breakpoints and the river response lag;
    - validation against past high-water events in the 2021â€“2025 record before any value is treated as more than a prototype.
-8. **Not yet implemented:** trust scoring.
+8. **Trust scoring validation:** the evidence-reliability rubric is implemented; its weights and bands still require empirical validation before operational interpretation.
 9. **State-manager validation:** the transition conditions and persistence periods need hydrologist review and testing against past high-water events (the 2021â€“2025 record) before they mean more than prototype behaviour. See [Disaster State Manager](#disaster-state-manager).
 # CWC Upper Anicut LSTM forecasting
 

@@ -13,6 +13,22 @@ type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+const trustNumber = (v: unknown, maximum = 100) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= maximum;
+const strings = (v: unknown) => Array.isArray(v) && v.every(x => typeof x === "string");
+function validTrust(t: unknown, simulated: boolean): boolean {
+  if (!isRecord(t) || !["SCORED", "UNAVAILABLE"].includes(String(t.status)) || typeof t.band !== "string"
+      || typeof t.disclaimer !== "string" || !strings(t.reasons) || !isRecord(t.agents)
+      || !Array.isArray(t.caps_applied)) return false;
+  if (t.status === "SCORED" ? !trustNumber(t.score) || t.is_simulated !== simulated
+      || typeof t.data_label !== "string" : t.score !== null) return false;
+  if (!t.caps_applied.every(c => isRecord(c) && typeof c.reason === "string" && trustNumber(c.maximum))) return false;
+  return Object.values(t.agents).every(a => isRecord(a) && trustNumber(a.score)
+    && trustNumber(a.weight, 1) && trustNumber(a.contribution) && typeof a.present === "boolean"
+    && strings(a.reasons) && isRecord(a.factors) && Object.values(a.factors).every(f =>
+      isRecord(f) && trustNumber(f.score) && trustNumber(f.weight, 1)
+      && trustNumber(f.contribution) && typeof f.explanation === "string"));
+}
+
 export function parseDashboard(value: unknown): Result<DashboardDoc> {
   if (!isRecord(value)) return { ok: false, error: "Invalid dashboard response: expected an object." };
   if (typeof value.error === "string") return { ok: false, error: value.error };
@@ -24,6 +40,9 @@ export function parseDashboard(value: unknown): Result<DashboardDoc> {
     return { ok: false, error: "Malformed dashboard metadata." };
   }
   if (typeof value.data_label !== "string") return { ok: false, error: "Malformed dashboard data label." };
+  if (value.trust !== undefined && !validTrust(value.trust, value.is_simulated)) {
+    return { ok: false, error: "Malformed or mislabelled evidence trust score." };
+  }
 
   const mode = value.mode as Mode;
   if (mode === "real") {

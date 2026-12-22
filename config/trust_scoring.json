@@ -1,0 +1,9 @@
+{
+  "version": "evidence-trust-v1",
+  "reference": "Prototype evidence-reliability rubric; not a calibrated probability or an authorization rule.",
+  "agent_weights": {"river": 0.5, "weather": 0.3, "traffic": 0.2},
+  "factor_weights": {"provenance": 0.2, "freshness": 0.2, "quality": 0.2, "completeness": 0.15, "consistency": 0.15, "timestamps": 0.1},
+  "bands": {"HIGH": 80, "MODERATE": 60, "LOW": 30},
+  "caps": {"missing_river": 29, "unusable_river": 59, "missing_agent": 79, "unusable_agent": 79, "historical": 49, "audit_incomplete": 29},
+  "future_skew_minutes": 5
+}

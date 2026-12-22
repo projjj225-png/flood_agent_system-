@@ -264,7 +264,23 @@ export interface EvidenceLayerBlock {
   reverification_attempts?: ReverificationAttempt[];
 }
 
+export interface EvidenceTrust {
+  status: "SCORED" | "UNAVAILABLE";
+  score: number | null;
+  band: string;
+  data_label?: string;
+  is_simulated?: boolean;
+  config_version?: string;
+  disclaimer: string;
+  reasons: string[];
+  caps_applied: {reason: string; maximum: number}[];
+  agents: Record<string, {score: number; weight: number; contribution: number;
+    present: boolean; evidence_class?: string|null; reasons: string[];
+    factors: Record<string, {score: number; weight: number; contribution: number; explanation: string}>}>;
+}
+
 export interface DashboardDoc {
+  trust?: EvidenceTrust;
   monitoring?: {permissions:Record<string,string[]>;external:string[];rules?:Record<string,{to:string;when:string[];min_hours:number;min_observations:number;max_gap_hours:number|null}[]>; traffic:{status:string;retrieved_at?:string|null;is_simulated?:boolean|null;source?:string|null;reasons?:string[];summary?:{segments_available?:number;segments_total?:number;routes:Record<string,string>}}};
   lstm_forecast?: { live: LiveForecast[]; evaluation: NonNullable<NonNullable<AnalysisDoc["forecast"]>["evaluation"]> };
   schema_version: string;

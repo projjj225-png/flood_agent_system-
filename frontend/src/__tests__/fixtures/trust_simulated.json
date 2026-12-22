@@ -1,0 +1,216 @@
+{
+  "schema_version": "1.0",
+  "status": "SCORED",
+  "config_version": "evidence-trust-v1",
+  "evaluated_at": "2026-10-10T12:00:00+00:00",
+  "scope": "simulated",
+  "is_simulated": true,
+  "data_label": "SIMULATED EVIDENCE",
+  "score": 97.54,
+  "uncapped_score": 97.54,
+  "band": "HIGH",
+  "agents": {
+    "river": {
+      "score": 96.67,
+      "present": true,
+      "evidence_id": "648ab4687416c4a5a0e078e1d4fdc8e871cc4359fb82d6f185a74101deea36b9",
+      "evidence_class": "SIMULATED",
+      "is_simulated": true,
+      "reasons": [
+        "SIMULATED_DATA"
+      ],
+      "factors": {
+        "provenance": {
+          "score": 100.0,
+          "weight": 0.2,
+          "contribution": 20.0,
+          "explanation": "Traceable source class: SIMULATED; model/provider reports are not independently verified measurements."
+        },
+        "freshness": {
+          "score": 83.33333333333333,
+          "weight": 0.2,
+          "contribution": 16.6667,
+          "explanation": "Age 1.0 h; limit 3.0 h. Traffic uses retrieval age."
+        },
+        "quality": {
+          "score": 100.0,
+          "weight": 0.2,
+          "contribution": 20.0,
+          "explanation": "Validated data quality; a confidently reported road closure is valid evidence."
+        },
+        "completeness": {
+          "score": 100.0,
+          "weight": 0.15,
+          "contribution": 15.0,
+          "explanation": "Coverage of provenance, time, value and validation."
+        },
+        "consistency": {
+          "score": 100.0,
+          "weight": 0.15,
+          "contribution": 15.0,
+          "explanation": "No unresolved evidence conflict or source/time mismatch."
+        },
+        "timestamps": {
+          "score": 100.0,
+          "weight": 0.1,
+          "contribution": 10.0,
+          "explanation": "Valid aware time within clock-skew limits."
+        }
+      },
+      "fresh": true,
+      "valid": true,
+      "uncapped_score": 96.67,
+      "weight": 0.5,
+      "contribution": 48.335
+    },
+    "weather": {
+      "score": 100.0,
+      "present": true,
+      "evidence_id": "ev-c6cee87003199a2ab2a359e1",
+      "evidence_class": "SIMULATED",
+      "is_simulated": true,
+      "reasons": [],
+      "factors": {
+        "provenance": {
+          "score": 100.0,
+          "weight": 0.2,
+          "contribution": 20.0,
+          "explanation": "Traceable source class: SIMULATED; model/provider reports are not independently verified measurements."
+        },
+        "freshness": {
+          "score": 100.0,
+          "weight": 0.2,
+          "contribution": 20.0,
+          "explanation": "Age 0.0 h; limit 3.0 h. Traffic uses retrieval age."
+        },
+        "quality": {
+          "score": 100.0,
+          "weight": 0.2,
+          "contribution": 20.0,
+          "explanation": "Validated data quality; a confidently reported road closure is valid evidence."
+        },
+        "completeness": {
+          "score": 100.0,
+          "weight": 0.15,
+          "contribution": 15.0,
+          "explanation": "Coverage of provenance, time, value and validation."
+        },
+        "consistency": {
+          "score": 100.0,
+          "weight": 0.15,
+          "contribution": 15.0,
+          "explanation": "No unresolved evidence conflict or source/time mismatch."
+        },
+        "timestamps": {
+          "score": 100.0,
+          "weight": 0.1,
+          "contribution": 10.0,
+          "explanation": "Valid aware time within clock-skew limits."
+        }
+      },
+      "fresh": true,
+      "valid": true,
+      "uncapped_score": 100.0,
+      "weight": 0.3,
+      "contribution": 30.0
+    },
+    "traffic": {
+      "score": 96.0,
+      "present": true,
+      "evidence_id": "traffic-a21083da35ec247a012a14d7",
+      "evidence_class": "SIMULATED",
+      "is_simulated": true,
+      "reasons": [
+        "TRAFFIC_ROUTE_BLOCKED"
+      ],
+      "factors": {
+        "provenance": {
+          "score": 80.0,
+          "weight": 0.2,
+          "contribution": 16.0,
+          "explanation": "Traceable source class: SIMULATED; model/provider reports are not independently verified measurements."
+        },
+        "freshness": {
+          "score": 100.0,
+          "weight": 0.2,
+          "contribution": 20.0,
+          "explanation": "Age 0.0 h; limit 1.0 h. Traffic uses retrieval age."
+        },
+        "quality": {
+          "score": 100.0,
+          "weight": 0.2,
+          "contribution": 20.0,
+          "explanation": "Validated data quality; a confidently reported road closure is valid evidence."
+        },
+        "completeness": {
+          "score": 100.0,
+          "weight": 0.15,
+          "contribution": 15.0,
+          "explanation": "Coverage of provenance, time, value and validation."
+        },
+        "consistency": {
+          "score": 100.0,
+          "weight": 0.15,
+          "contribution": 15.0,
+          "explanation": "No unresolved evidence conflict or source/time mismatch."
+        },
+        "timestamps": {
+          "score": 100.0,
+          "weight": 0.1,
+          "contribution": 10.0,
+          "explanation": "Valid aware time within clock-skew limits."
+        }
+      },
+      "fresh": true,
+      "valid": true,
+      "uncapped_score": 96.0,
+      "weight": 0.2,
+      "contribution": 19.2
+    }
+  },
+  "caps_applied": [],
+  "reasons": [],
+  "factors": {
+    "provenance": 96.0,
+    "freshness": 91.67,
+    "quality": 100.0,
+    "completeness": 100.0,
+    "consistency": 100.0,
+    "timestamps": 100.0
+  },
+  "configuration": {
+    "version": "evidence-trust-v1",
+    "reference": "Prototype evidence-reliability rubric; not a calibrated probability or an authorization rule.",
+    "agent_weights": {
+      "river": 0.5,
+      "weather": 0.3,
+      "traffic": 0.2
+    },
+    "factor_weights": {
+      "provenance": 0.2,
+      "freshness": 0.2,
+      "quality": 0.2,
+      "completeness": 0.15,
+      "consistency": 0.15,
+      "timestamps": 0.1
+    },
+    "bands": {
+      "HIGH": 80,
+      "MODERATE": 60,
+      "LOW": 30
+    },
+    "caps": {
+      "missing_river": 29,
+      "unusable_river": 59,
+      "missing_agent": 79,
+      "unusable_agent": 79,
+      "historical": 49,
+      "audit_incomplete": 29
+    },
+    "future_skew_minutes": 5
+  },
+  "authorizes_actions": false,
+  "affects_risk_assessment": false,
+  "affects_disaster_state": false,
+  "disclaimer": "Evidence reliability only; not flood risk, a probability, or permission to act. Prototype rubric."
+}

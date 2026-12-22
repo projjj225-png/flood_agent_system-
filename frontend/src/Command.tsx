@@ -348,9 +348,9 @@ function Overview({ d }: { d: Doc }) {
     ],
     [
       ShieldCheck,
-      "Evidence Confidence",
-      label(k?.evidence_quality?.confidence),
-      "Risk evidence",
+      "Evidence Trust",
+      d.trust?.status === "SCORED" && d.trust.score != null ? `${d.trust.score.toFixed(1)} / 100` : "Unavailable",
+      d.trust?.is_simulated ? "SIMULATED EVIDENCE" : label(d.trust?.band),
       3,
     ],
   ];
@@ -720,18 +720,40 @@ function States({ d }: { d: Doc }) {
     </>
   );
 }
+export function TrustScorePanel({ trust }: { trust: Doc["trust"] }) {
+  return <Panel name="Evidence Trust Score" sub={trust?.data_label || "Evidence reliability"}>
+    <Row name="Score" v={trust?.status === "SCORED" && trust.score != null ? `${trust.score.toFixed(1)} / 100` : "Unavailable"} />
+    <Row name="Band" v={trust?.band || "UNAVAILABLE"} />
+    <p>{trust?.disclaimer || "No trust assessment was supplied by the backend."}</p>
+    {trust?.caps_applied.map(cap => <Row key={cap.reason} name={label(cap.reason)} v={`Maximum ${cap.maximum}`} />)}
+    {trust?.status === "UNAVAILABLE" && <p>{trust.reasons.map(label).join(", ")}</p>}
+    {Object.entries(trust?.agents || {}).map(([name, agent]) => <details key={name}>
+      <summary>{label(name)}: {agent.present ? `${agent.score.toFixed(1)} / 100` : "Missing evidence"} ? weight {Math.round(agent.weight * 100)}%</summary>
+      <p>{label(agent.evidence_class)} ? Contribution {agent.contribution.toFixed(1)} points</p>
+      {Object.entries(agent.factors).map(([key, factor]) => <div key={key}>
+        <Row name={label(key)} v={`${factor.score.toFixed(1)} / 100`} />
+        <p>{factor.explanation}</p>
+      </div>)}
+      {agent.reasons.length > 0 && <p>{agent.reasons.map(label).join(", ")}</p>}
+    </details>)}
+    {trust?.config_version && <small>Scoring rubric: {trust.config_version}</small>}
+  </Panel>;
+}
+
 function Trust({ d, history }: { d: Doc; history: Doc[] }) {
   const r = d.river,
     e = d.evidence_layer;
   const records = history
-    .filter((x) => x.risk?.evidence_quality?.confidence)
+    .filter((x) => x.trust?.status === "SCORED" && x.trust.score != null
+      && x.trust.config_version === d.trust?.config_version)
     .map((x) => ({
       time: fmtTime(x.generated_at),
-      confidence: x.risk?.evidence_quality?.confidence,
+      score: x.trust?.score,
     }));
   return (
     <>
       <div className="pair">
+        <TrustScorePanel trust={d.trust} />
         <Panel name="Verification checklist">
           <Row name="Source reliability" v={r?.source_verification?.status} />
           <Row name="Freshness" v={r?.freshness?.status} />
@@ -751,22 +773,21 @@ function Trust({ d, history }: { d: Doc; history: Doc[] }) {
           <Row name="Historical reliability" v="Not scored" />
         </Panel>
         <Panel
-          name="Evidence confidence history"
-          sub="Risk confidence · recorded this session"
+          name="Evidence trust history"
+          sub="Score 0–100 · same scoring rubric · recorded this session"
         >
           {records.length ? (
             <ResponsiveContainer width="100%" height={235}>
               <LineChart data={records}>
                 <XAxis dataKey="time" tickFormatter={(t) => t.slice(-9)} />
                 <YAxis
-                  type="category"
-                  domain={["NONE", "LOW", "MEDIUM", "HIGH"]}
-                  allowDuplicatedCategory={false}
+                  type="number"
+                  domain={[0, 100]}
                   width={86}
                 />
                 <Tooltip />
                 <Line
-                  dataKey="confidence"
+                  dataKey="score"
                   stroke="#1477ee"
                   type="stepAfter"
                   isAnimationActive={false}
@@ -774,7 +795,7 @@ function Trust({ d, history }: { d: Doc; history: Doc[] }) {
               </LineChart>
             </ResponsiveContainer>
           ) : (
-            "No confidence records"
+            "No trust score history yet"
           )}
         </Panel>
       </div>
