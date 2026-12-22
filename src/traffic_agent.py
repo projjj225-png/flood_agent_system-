@@ -140,6 +140,9 @@ def load_config(path: str | Path = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
 def validate_config(config: Any) -> None:
     if not isinstance(config, dict):
         raise ValueError("Traffic config must be a JSON object.")
+    max_age = _as_number(config.get("max_age_hours", 1.0))
+    if max_age is None or not math.isfinite(max_age) or max_age <= 0:
+        raise ValueError("max_age_hours must be a finite positive number.")
     thresholds = config.get("congestion_thresholds")
     if not isinstance(thresholds, dict):
         raise ValueError("congestion_thresholds is missing.")

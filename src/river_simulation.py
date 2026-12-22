@@ -374,11 +374,13 @@ class RealtimeRiverSimulation:
     def _run(self, audit_log: AuditLog, as_of: datetime | None) -> dict[str, Any]:
         at = as_of or self.clock()
         weather = realtime_weather(self.weather_path, at)
+        from src.traffic_integration import scenario_traffic
+        traffic = scenario_traffic(self.scenario, at)
         result = run_river_workflow(
             self.service, audit_log, mode=MODE_SIMULATED, disaster_state=self.record["state"],
             as_of=as_of, cross_check_paths=[], independent_paths=[], weather=weather,
             state_record=self.record, scenario=f"realtime-simulation:{self.scenario}",
-            include_evidence=True)
+            include_evidence=True, traffic=traffic)
         state = result["state_evaluation"]
         if state.get("record") is not None and state["outcome"] != "EVALUATION_FAILED" \
                 and not result["workflow_audit_write_errors"]:

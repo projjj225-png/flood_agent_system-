@@ -438,6 +438,7 @@ def assess_flood_risk(
     reverification: dict[str, Any] | None = None,
     config: dict[str, Any] | None = None,
     clock: Callable[[], datetime] | None = None,
+    traffic: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Assess flood risk from existing agent outputs. Never raises for bad evidence."""
     cfg = config if config is not None else load_risk_config()
@@ -856,6 +857,16 @@ def assess_flood_risk(
         "assigns_disaster_state": False,
         "disclaimer": DISCLAIMER,
     }
+    if traffic is not None:
+        from src.traffic_integration import assess_traffic
+        route_view = assess_traffic(traffic, mode, reference if mode == MODE_SIMULATED else now)
+        assessment["supporting_evidence"]["traffic"] = route_view
+        assessment["operational_risk"] = {
+            "traffic": route_view, "affects_flood_hazard_category": False,
+            "evacuation_routes_available": bool(route_view["usable_routes"])}
+        if not route_view["all_routes_usable"]:
+            assessment["requires_human_review"] = True
+            assessment["human_review_reasons"] += route_view["reasons"]
     assessment["assessment_id"] = compute_assessment_id(assessment)
     return assessment
 

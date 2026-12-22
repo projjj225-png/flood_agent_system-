@@ -236,7 +236,8 @@ The code refuses to save results with the status `DATA_UNAVAILABLE`.
 
 `src/traffic_agent.py` monitors road segments on the evacuation corridors from Upper Anicut
 (Mukkombu) to Tiruchirappalli and reports congestion, road closures and whether each route is usable.
-It is standalone for now; it will be wired into the workflow later (capability `read_traffic`).
+It runs standalone or inside the shared workflow, with traffic evidence used by the dashboard,
+risk context, evacuation-planning restrictions and recovery checks (see integration below).
 
 | Step | Function | Network? |
 |---|---|---|
@@ -275,6 +276,47 @@ and labelled `SIMULATED_TEST_DATA` (`is_simulated: true` on the result and every
 
 Segment points are OpenStreetMap road nodes (way ids in the config), chosen mid-road away from junctions. Routes: primary = Mukkombu â†’ NH 81 (Old NH 67) along the Cauvery â†’ Chathiram; alternate = Mukkombu â†’ Jeeyapuram â†’ MDR 461 via Kulumani â†’ Vayalur Road (Somarasampettai) â†’ Woraiyur Salai Road â†’ Chathiram. TomTom snaps each
 point to the nearest road and returns it in `returned_road`.
+
+### Traffic integration on flood-system-v2
+
+Traffic now enters the shared workflow **before** risk, evidence, state and permission
+results are finalized. Real dashboard evaluations fetch one TrafficAgent report and
+reuse it throughout the workflow and cached display. The workflow CLI uses live traffic
+in live/auto mode, fabricated traffic in simulated mode, and no live traffic in historical
+replays. Use `--traffic none` to disable acquisition, `--traffic live` to explicitly fetch,
+or `--traffic PATH` to consume a saved report. Set `TOMTOM_API_KEY` in the backend process
+environment for live acquisition; never commit the key. Missing credentials or provider
+failures produce unavailable traffic, not free-flowing roads.
+
+- `src/traffic_integration.py` checks consistent simulation labels, matching scope,
+  retrieval age (`config/traffic_agent.json:max_age_hours`, default 1 hour), future times,
+  configured segment locations, road-match distance, provider confidence, closures and
+  speeds. It rebuilds routes from configured segment membership rather than trusting
+  summary labels. Missing or degraded segments cannot establish a usable route.
+- Risk results include `supporting_evidence.traffic` and `operational_risk`. Traffic adds
+  route context and human-review reasons; it never changes the hydrological hazard category.
+- The evidence layer includes a `TRAFFIC_ROUTES` record and the traceable
+  `C7_EVACUATION_ROUTES_USABLE` claim. The audit records the assessment and any traffic denial.
+- `propose_evacuation_plan` needs at least one validated FREE_FLOW or MODERATE route,
+  in addition to all existing river/evidence/human-approval requirements. No action is executed.
+- RECOVERY ? NORMAL requires **all** configured routes to be usable in the same scope.
+  River persistence rules still apply. Missing, stale or blocked traffic holds RECOVERY;
+  traffic never delays an escalation. The flood-cycle demonstration reopens roads at h88,
+  so its recovery exit moves from h86 to h88.
+- Fixed scenarios, the flood-cycle runner and continuous river simulations supply explicitly
+  fabricated traffic at their simulation clock. Real and simulated traffic are never mixed.
+  Dashboard monitoring cards show validated route conditions and simulation labels.
+
+Checks: `python -m pytest tests/test_traffic_agent.py tests/test_traffic_integration.py`;
+frontend: `npm test` and `npm run build` from `frontend/`.
+
+Remaining external constraints: TomTom access and quota, illustrative evacuation routes
+that need local-authority review, and no provider observation timestamp (retrieval age is
+only a proxy). Free-flowing traffic does not prove a road is safe from flooding. Live
+connectivity requires a separate provider check; offline tests do not establish it.
+A read-only check on 22 Dec 2026 returned 7/7 segments: the inland route was FREE_FLOW;
+the primary route was UNKNOWN because multiple configured points mapped to the same
+provider segment. These observations are a point-in-time check, not continuing coverage.
 
 ### Running the Traffic Agent
 

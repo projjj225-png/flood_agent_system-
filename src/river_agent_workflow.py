@@ -384,6 +384,7 @@ def run_river_workflow(
     state_record: dict[str, Any] | None = None,
     state_config: dict[str, Any] | None = None,
     include_evidence: bool = False,
+    traffic: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run the full river workflow once. Never raises for evidence problems.
 
@@ -395,7 +396,11 @@ def run_river_workflow(
     ``weather`` is a WeatherAgent result (or a simulated one from
     risk_assessment.load_simulated_weather); None means no weather evidence.
 
-    ``include_evidence`` adds copies of the river evidence and weather used
+    ``traffic`` is a TrafficAgent result, validated for age, scope and route quality.
+    It supplies operational risk context, gates evacuation planning and the RECOVERY
+    exit; missing traffic is never interpreted as usable roads.
+
+    ``include_evidence`` adds copies of the river evidence, weather and traffic used
     (``evidence``, ``weather_evidence``) for display, e.g. the dashboard. They
     are added after every decision and ID is final and change nothing.
     """
@@ -459,6 +464,10 @@ def run_river_workflow(
                 k: decision[k] for k in ("allowed", "state", "reason", "audit_written")}
 
     decided_at = decision_time(service, mode, as_of)
+    from src.traffic_integration import assess_traffic
+    traffic_view = assess_traffic(traffic, assessment_mode_for(evidence), decided_at)
+    if not audit_log.log(run_id, "traffic_evidence_assessed", **traffic_view):
+        audit_log.write_errors.append("TRAFFIC_AUDIT_WRITE_FAILED")
     evidence_assessment = assess_evidence_for_authorization(evidence, reverification)
     if evidence_error:
         evidence_assessment["error"] = evidence_error
@@ -470,6 +479,13 @@ def run_river_workflow(
                                                    reverification=reverification,
                                                    now=decided_at)
                  for cap in capabilities]
+    for decision in decisions:
+        if decision["capability"] == "propose_evacuation_plan" and decision["allowed"] and not traffic_view["usable_routes"]:
+            decision.update(allowed=False, reason="TRAFFIC_ROUTES_UNAVAILABLE",
+                            human_approval_required=False,
+                            evidence_reasons=decision.get("evidence_reasons", []) + traffic_view["reasons"])
+            audit_log.log(run_id, "capability_denied_by_traffic", capability=decision["capability"],
+                          evidence_id=traffic_view["evidence_id"], reasons=traffic_view["reasons"])
     real_world_allowed = [d["capability"] for d in decisions
                           if d["allowed"] and d["capability"] in REAL_WORLD_CAPABILITIES]
     # The system never self-authorizes: at best an action may go to a human.
@@ -496,6 +512,7 @@ def run_river_workflow(
 
     result: dict[str, Any] = {
         "run_id": run_id,
+        "traffic_assessment": traffic_view,
         "mode": mode.upper(),
         "scenario": scenario,
         "disaster_state": str(getattr(disaster_state, "value", disaster_state)),
@@ -554,7 +571,7 @@ def run_river_workflow(
         risk_cfg = risk_config if risk_config is not None else load_risk_config()
         risk = _checked_risk(assess_flood_risk(
             copy.deepcopy(evidence), copy.deepcopy(weather), copy.deepcopy(reverification),
-            risk_cfg, clock=lambda: decided_at))
+            risk_cfg, clock=lambda: decided_at, traffic=copy.deepcopy(traffic)))
     except Exception as exc:  # the engine failing must never look like low risk
         risk = failed_assessment(f"{type(exc).__name__}: {exc}",
                                  assessment_mode_for(evidence) if evidence else MODE_UNKNOWN,
@@ -588,7 +605,7 @@ def run_river_workflow(
             copy.deepcopy(evidence_assessment), copy.deepcopy(risk),
             dict(service.config.get("station") or {}),
             (service.config.get("simulated") or {}).get("station_id"),
-            decided_at, audit_log, run_id)
+            decided_at, audit_log, run_id, traffic=copy.deepcopy(traffic))
     except Exception as exc:  # a broken layer never leaves a permission standing
         layer = {"layer": "EvidenceLayer", "error": f"{type(exc).__name__}: {exc}",
                  "records": [], "claims": [], "real_world_evidence_sufficient": False,
@@ -633,7 +650,8 @@ def run_river_workflow(
             state_result = evaluate_state(
                 copy.deepcopy(record_in), copy.deepcopy(evidence), copy.deepcopy(risk),
                 config=state_cfg, risk_config=risk_cfg, now=state_now,
-                weather=copy.deepcopy(weather), reverification=copy.deepcopy(reverification))
+                weather=copy.deepcopy(weather), reverification=copy.deepcopy(reverification),
+                traffic=copy.deepcopy(traffic))
     except Exception as exc:  # bad config or record: fail closed, state unchanged
         state_result = failed_result(record_in, state_now, f"{type(exc).__name__}: {exc}")
     state_result = audit_and_finalize(state_result, record_in, audit_log, run_id)
@@ -675,6 +693,7 @@ def run_river_workflow(
     if include_evidence:  # display copies only; added after everything is decided
         result["evidence"] = copy.deepcopy(evidence)
         result["weather_evidence"] = copy.deepcopy(weather)
+        result["traffic_evidence"] = copy.deepcopy(traffic)
     return result
 
 
@@ -689,6 +708,7 @@ def run_simulated_scenario(
     weather: dict[str, Any] | None = None,
     risk_config: dict[str, Any] | None = None,
     state_record: dict[str, Any] | None = None,
+    traffic: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Simulated workflow whose scenario selects the simulated SOURCE FILES compared.
 
@@ -697,6 +717,7 @@ def run_simulated_scenario(
     """
     if scenario not in SCENARIO_SOURCES:
         raise ValueError(f"scenario must be one of {', '.join(SCENARIOS)}")
+    from src.traffic_integration import scenario_traffic
     sources = SCENARIO_SOURCES[scenario]
     if as_of is None:
         as_of = parse_timestamp(SIMULATED_AS_OF)
@@ -705,7 +726,8 @@ def run_simulated_scenario(
                               as_of=as_of, cross_check_paths=sources["cross_check_paths"],
                               independent_paths=sources["independent_paths"],
                               run_id=run_id, scenario=scenario, weather=weather,
-                              risk_config=risk_config, state_record=state_record)
+                              risk_config=risk_config, state_record=state_record,
+                              traffic=traffic if traffic is not None else scenario_traffic(scenario, as_of))
 
 
 def run_risk_scenario(
@@ -718,12 +740,14 @@ def run_risk_scenario(
     risk_config: dict[str, Any] | None = None,
     state_record: dict[str, Any] | None = None,
     include_evidence: bool = False,
+    traffic: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Simulated workflow for one risk scenario (fabricated river + weather files).
 
     The service config is copied with the scenario's simulated river file and
     the TEST thresholds for the simulated station; the original is unchanged.
     """
+    from src.traffic_integration import scenario_traffic
     if scenario in RISK_SCENARIOS:
         spec = RISK_SCENARIOS[scenario]
     elif scenario in SIMULATED_DEMO_SCENARIOS:
@@ -748,7 +772,8 @@ def run_risk_scenario(
                               independent_paths=spec.get("independent_paths", []),
                               run_id=run_id, scenario=scenario, weather=weather,
                               risk_config=risk_config, state_record=state_record,
-                              include_evidence=include_evidence)
+                              include_evidence=include_evidence,
+                              traffic=traffic if traffic is not None else scenario_traffic(scenario, as_of))
 
 
 def _load_weather_option(value: str | None,
@@ -784,6 +809,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--weather", default=None,
                         help="Weather evidence for the risk assessment: none (default), "
                              "live (calls Open-Meteo), or a weather JSON file.")
+    parser.add_argument("--traffic", default="auto",
+                        help="auto (live for live/auto, fabricated in simulations), none, live, or saved traffic JSON")
     parser.add_argument("--capability", action="append", default=None,
                         help="Capability to request (repeatable). Default: a standard set.")
     parser.add_argument("--config", default=None, help="Optional river_agent.json path")
@@ -819,6 +846,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         risk_config = load_risk_config()
         weather = _load_weather_option(args.weather, service)
+        from src.traffic_integration import live_traffic
+        traffic = None
+        if args.traffic == "live" or (args.traffic == "auto" and args.mode in (MODE_LIVE, MODE_AUTO)):
+            traffic = live_traffic()
+        elif args.traffic == "none":
+            traffic = {"status": "DATA_UNAVAILABLE"}
+        elif args.traffic != "auto":
+            traffic = load_json_file(service.resolve_path(args.traffic), "Traffic")
+            if isinstance(traffic, dict) and "result" in traffic:
+                traffic = traffic["result"]
         record = load_state_record(state_path) if state_path and state_path.is_file() \
             else None
     except ValueError as exc:
@@ -833,17 +870,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.risk_scenario:
         result = run_risk_scenario(args.risk_scenario, service, audit,
                                    disaster_state=args.state, capabilities=capabilities,
-                                   risk_config=risk_config, state_record=record)
+                                   risk_config=risk_config, state_record=record, traffic=traffic)
     elif args.mode == MODE_SIMULATED:
         result = run_simulated_scenario(args.scenario or "conflict-resolves", service, audit,
                                         as_of=as_of, disaster_state=args.state,
                                         capabilities=capabilities, weather=weather,
-                                        risk_config=risk_config, state_record=record)
+                                        risk_config=risk_config, state_record=record, traffic=traffic)
     else:
         result = run_river_workflow(service, audit, mode=args.mode,
                                     disaster_state=args.state, capabilities=capabilities,
                                     as_of=as_of, weather=weather, risk_config=risk_config,
-                                    state_record=record)
+                                    state_record=record, traffic=traffic)
     state = result["state_evaluation"]
     if state_path and state.get("record") is not None and state["outcome"] != "EVALUATION_FAILED" \
             and not result["workflow_audit_write_errors"]:

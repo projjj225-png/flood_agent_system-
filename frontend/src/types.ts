@@ -265,7 +265,7 @@ export interface EvidenceLayerBlock {
 }
 
 export interface DashboardDoc {
-  monitoring?: {permissions:Record<string,string[]>;external:string[];rules?:Record<string,{to:string;when:string[];min_hours:number;min_observations:number;max_gap_hours:number|null}[]>; traffic:{status:string;retrieved_at?:string;summary?:{segments_available:number;segments_total:number;routes:Record<string,string>}}};
+  monitoring?: {permissions:Record<string,string[]>;external:string[];rules?:Record<string,{to:string;when:string[];min_hours:number;min_observations:number;max_gap_hours:number|null}[]>; traffic:{status:string;retrieved_at?:string|null;is_simulated?:boolean|null;source?:string|null;reasons?:string[];summary?:{segments_available?:number;segments_total?:number;routes:Record<string,string>}}};
   lstm_forecast?: { live: LiveForecast[]; evaluation: NonNullable<NonNullable<AnalysisDoc["forecast"]>["evaluation"]> };
   schema_version: string;
   generated_at: string;

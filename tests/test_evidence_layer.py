@@ -333,13 +333,13 @@ def test_layer_can_only_deny_never_allow(tmp_path, monkeypatch):
     assert result["real_world_authorization"] == "RESTRICTED"
 
 
-def test_insufficient_layer_withdraws_gate_permission(tmp_path, monkeypatch):
+def test_insufficient_layer_withdraws_gate_permission(tmp_path, monkeypatch, usable_live_traffic):
     def insufficient(*args, **kwargs):
         return {"layer": "EvidenceLayer", "records": [], "claims": [],
                 "real_world_evidence_sufficient": False, "deny_reasons": ["C6_INSUFFICIENT"],
                 "audit_complete": True}
     monkeypatch.setattr(workflow, "build_evidence_layer", insufficient)
-    result = run(tmp_path, clean_live_session())
+    result = run(tmp_path, clean_live_session(), traffic=usable_live_traffic)
     for cap in REAL_WORLD_CAPABILITIES:
         d = decision(result, cap)
         assert d["allowed"] is False and d["reason"] == "EVIDENCE_LAYER_INSUFFICIENT"

@@ -1,6 +1,6 @@
 {
   "_comment": "Disaster State Manager settings. PROTOTYPE values for software development only: none is an official Cauvery/Upper Anicut warning criterion and none has been hydrologically validated. Risk levels and rule IDs refer to the Risk Assessment Engine (config/risk_assessment.json). To adopt hydrologist-approved criteria, replace the 'conditions' and the persistence values in 'rules', record the approving authority and date in 'reference', and re-run tests/test_disaster_state_manager.py.",
-  "reference": "Prototype assumptions (not approved by any authority).",
+  "reference": "Prototype assumptions (not approved by any authority). RECOVERY to NORMAL additionally requires all configured traffic routes to be usable; missing, stale or wrong-scope traffic holds RECOVERY. Traffic does not block escalation.",
   "allowed_transitions": {
     "NORMAL": ["ALERT"],
     "ALERT": ["EMERGENCY", "NORMAL"],

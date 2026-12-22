@@ -144,7 +144,8 @@ def test_real_matches_the_workflow_exactly(tmp_path):
     doc, _ = dashboard(tmp_path, clean_live_session()).get("real")
     direct = run_river_workflow(make_service(tmp_path, clean_live_session()),
                                 AuditLog(tmp_path / "direct.jsonl"), mode="live",
-                                disaster_state="NORMAL", weather=LIVE_WEATHER())
+                                disaster_state="NORMAL", weather=LIVE_WEATHER(),
+                                traffic={"status": "DATA_UNAVAILABLE"})
     assert doc["risk"]["assessment_id"] == direct["risk_assessment"]["assessment_id"]
     assert doc["decision_id"] == direct["decision_id"]
     assert [d["reason"] for d in doc["safety"]["decisions"]] == \

@@ -72,8 +72,11 @@ def inputs(tmp_path, hour, delay_hours=0.0, cross_check_paths=None, river_until=
 
 def evaluate(tmp_path, record, hour, requested_state=None, config=CFG, **kw):
     evidence, weather, risk = inputs(tmp_path, hour, **kw)
+    from src.traffic_integration import simulated_traffic
+    traffic = simulated_traffic("normal_flow", START + timedelta(hours=hour + kw.get("delay_hours", 0)))
+    risk = assess_flood_risk(evidence, weather, None, RISK_CFG, clock=lambda: NOW, traffic=traffic)
     return evaluate_state(record, evidence, risk, config=config, risk_config=RISK_CFG,
-                          now=NOW, weather=weather, requested_state=requested_state)
+                          now=NOW, weather=weather, requested_state=requested_state, traffic=traffic)
 
 
 def walk(tmp_path, record, hours, **kw):
@@ -500,7 +503,7 @@ def test_full_flood_cycle_has_exactly_four_transitions(tmp_path):
                if s["state_before"] != s["state_after"]]
     assert [(a, b) for _, a, b in changes] == [("NORMAL", "ALERT"), ("ALERT", "EMERGENCY"),
                                                ("EMERGENCY", "RECOVERY"), ("RECOVERY", "NORMAL")]
-    assert [h for h, _, _ in changes] == [34, 48, 72, 86]
+    assert [h for h, _, _ in changes] == [34, 48, 72, 88]
 
 
 # ---- 15. configuration errors fail safely ----------------------------------------------------------------

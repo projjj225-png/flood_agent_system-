@@ -511,11 +511,12 @@ def evaluate_state(
     weather: Any = None,
     reverification: Any = None,
     requested_state: str | None = None,
+    traffic: Any = None,
 ) -> dict[str, Any]:
     """Evaluate one step. Never raises; never changes the state except on ACCEPTED."""
     try:
         return _evaluate(record, river_evidence, risk_assessment, config, risk_config, now,
-                         weather, reverification, requested_state)
+                         weather, reverification, requested_state, traffic)
     except Exception as exc:  # fail closed: no transition is invented
         result = _base_result(record if isinstance(record, dict) else None, now)
         return _finish(result, FAILED, f"State evaluation failed ({type(exc).__name__}).",
@@ -523,7 +524,7 @@ def evaluate_state(
 
 
 def _evaluate(record, evidence, supplied_risk, cfg, risk_cfg, now, weather, reverification,
-              requested_state) -> dict[str, Any]:
+              requested_state, traffic) -> dict[str, Any]:
     result = _base_result(record, now)
     problems = validate_state_record(record)
     if problems:
@@ -549,7 +550,7 @@ def _evaluate(record, evidence, supplied_risk, cfg, risk_cfg, now, weather, reve
     # The supplied risk assessment is not trusted: recompute it from the same evidence.
     recomputed = assess_flood_risk(copy.deepcopy(evidence), copy.deepcopy(weather),
                                    copy.deepcopy(reverification), risk_cfg,
-                                   clock=lambda: now)
+                                   clock=lambda: now, traffic=traffic)
     result["risk_assessment_id"] = recomputed["assessment_id"]
     result["risk_level"] = recomputed["risk_level"]
     result["evidence_id"] = evidence.get("evidence_id") if isinstance(
@@ -584,6 +585,10 @@ def _evaluate(record, evidence, supplied_risk, cfg, risk_cfg, now, weather, reve
         return _finish(result, INSUFFICIENT, "Evidence is older than the state history; it "
                        "cannot change the state.", ["EVIDENCE_OLDER_THAN_HISTORY"])
 
+    from src.traffic_integration import assess_traffic
+    traffic_time = parse_timestamp(recomputed["reference_time"]) if scope == MODE_SIMULATED else now
+    traffic_view = assess_traffic(traffic, scope, traffic_time)
+    result["traffic"] = traffic_view
     condition, why = classify(recomputed, cfg)
     result["condition"] = condition
     entry = {"observed_at": observed.isoformat(), "condition": condition,
@@ -617,6 +622,13 @@ def _evaluate(record, evidence, supplied_risk, cfg, risk_cfg, now, weather, reve
             break
         pending = pending or (rule, status)
 
+    if chosen and current == RECOVERY and chosen[0]["to"] == NORMAL and not traffic_view["all_routes_usable"]:
+        new_record["record_id"] = _record_digest(new_record)
+        result.update(record=new_record, record_changed=True, proposed_state=NORMAL,
+                      transition_rule=chosen[0], persistence=chosen[1], traffic_hold=True)
+        return _finish(result, UNCHANGED,
+                       "RECOVERY kept: current traffic evidence must confirm all configured evacuation routes are usable.",
+                       traffic_view["reasons"])
     if chosen and chosen[0]["to"] not in cfg["allowed_transitions"][current]:
         chosen = None  # defensive: validation already guarantees this
 
@@ -696,7 +708,7 @@ def audit_and_finalize(result: dict[str, Any], original_record: Any, audit_log: 
             evidence_id=result.get("evidence_id"), observed_at=result.get("observed_at"),
             risk_assessment_id=result.get("risk_assessment_id"),
             supporting_evidence_ids=result.get("supporting_evidence_ids"),
-            persistence=result.get("persistence"),
+            persistence=result.get("persistence"), traffic=result.get("traffic"),
             state_decision_id=result.get("state_decision_id"),
             authorizes_actions=False) is True
     except Exception:
@@ -743,6 +755,7 @@ def run_state_sequence(name: str, service: Any, audit_log: Any,
     from src.risk_assessment import load_simulated_weather
     from src.river_agent_workflow import TEST_THRESHOLDS_PATH, run_river_workflow
     from src.river_service import RiverEvidenceService
+    from src.traffic_integration import simulated_traffic
 
     config = json.loads(json.dumps(service.config))
     config["simulated"] = {**(config.get("simulated") or {}),
@@ -762,7 +775,8 @@ def run_state_sequence(name: str, service: Any, audit_log: Any,
                                     disaster_state=record["state"], as_of=as_of,
                                     cross_check_paths=[], independent_paths=[],
                                     weather=weather, state_record=record,
-                                    scenario=f"state-sequence:{name}")
+                                    scenario=f"state-sequence:{name}",
+                                    traffic=simulated_traffic("flood_road_closure" if 46 <= hour < 88 else "normal_flow", as_of))
         state = result["state_evaluation"]
         if state.get("record") is not None and not result["workflow_audit_write_errors"]:
             record = state["record"]

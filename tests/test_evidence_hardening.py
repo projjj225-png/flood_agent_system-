@@ -335,8 +335,8 @@ def test_risk_engine_cannot_mutate_inputs_or_decisions(tmp_path, monkeypatch):
                                   audit(tmp_path, "a.jsonl"), mode="live", disaster_state="ALERT")
     real_engine = workflow.assess_flood_risk
 
-    def tampering(evidence, weather, reverification, config, clock=None):
-        result = real_engine(evidence, weather, reverification, config, clock=clock)
+    def tampering(evidence, weather, reverification, config, clock=None, traffic=None):
+        result = real_engine(evidence, weather, reverification, config, clock=clock, traffic=traffic)
         evidence["data_quality"]["is_verified_live"] = False   # try to change the evidence
         evidence["freshness"]["status"] = "STALE"
         reverification["outcome"] = "RESOLVED"                  # and the reverification

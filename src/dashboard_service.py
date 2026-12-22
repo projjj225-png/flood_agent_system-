@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from src.audit_log import AuditLog, redact
-from src.disaster_state_manager import SEQUENCES, STATES, load_state_record, run_state_sequence
+from src.disaster_state_manager import SEQUENCES, STATES, load_state_record, load_state_config, run_state_sequence
 from src.hydro_analysis import analysis_document, load_analysis_inputs
 from src.river_forecast import MAX_INPUT_AGE_HOURS, MODEL_LABEL, evaluate, forecast_now, public
 from src.risk_assessment import WEATHER_SIMULATED_SOURCE_TYPE
@@ -424,7 +424,10 @@ class DashboardService:
                  simulated_demo_audit_path: str | Path | None =
                  "outputs/audit/simulated_demo_workflow_audit.jsonl",
                  simulated_demo_service_audit_path: str | Path | None =
-                 "outputs/audit/simulated_demo_river_audit.jsonl"):
+                 "outputs/audit/simulated_demo_river_audit.jsonl",
+                 traffic_fetcher: Callable[[], dict[str, Any]] | None = None):
+        from src.traffic_integration import live_traffic
+        self.traffic_fetcher = traffic_fetcher or live_traffic
         self.service = service
         self.state_file = service.resolve_path(state_file) if state_file else None
         self.audit_path = service.resolve_path(audit_path) if audit_path else None
@@ -627,7 +630,13 @@ class DashboardService:
                 forever: bool = False) -> tuple[dict[str, Any], float]:
         with self._lock:
             hit = self._cache.get(key)
-            if hit and (forever or (self.monotonic() - hit[0] < self.cache_seconds and cache_still_valid(hit[1].get("river") or {},self.monotonic()-hit[0]))):
+            elapsed = self.monotonic() - hit[0] if hit else 0
+            traffic = _obj(_obj(_obj(hit[1].get("monitoring")).get("traffic")).get("assessment")) if hit else {}
+            age, max_age = traffic.get("age_hours"), traffic.get("max_age_hours")
+            traffic_fresh = (not hit or hit[1].get("mode") != "real" or age is None or max_age is None
+                             or age + elapsed / 3600 <= max_age)
+            if hit and (forever or (elapsed < self.cache_seconds and traffic_fresh
+                                   and cache_still_valid(hit[1].get("river") or {}, elapsed))):
                 return hit[1], self.monotonic() - hit[0]
             doc = compute()
             if not doc.get("error"):
@@ -655,31 +664,19 @@ class DashboardService:
                 "cache_seconds": self.cache_seconds}
 
     @staticmethod
-    def _monitoring_context():
-        import json
-        import os
+    def _monitoring_context(result):
         from src.capability_control import STATE_CAPABILITIES, REAL_WORLD_CAPABILITIES
-        from src.traffic_agent import TrafficAgent, load_config, make_source
-
-        context = {"permissions": {state.value: sorted(items)
-                                   for state, items in STATE_CAPABILITIES.items()},
-                   "external": sorted(REAL_WORLD_CAPABILITIES),
-                   "traffic": {"status": "NOT_CONNECTED"}}
-        try:
-            path = Path(__file__).resolve().parents[1] / "config" / "disaster_state.json"
-            context["rules"] = json.loads(path.read_text(encoding="utf8"))["rules"]
-        except (OSError, ValueError, KeyError):
-            pass
-        try:
-            config = load_config()
-            key = config.get("provider", {}).get("api_key_env", "TOMTOM_API_KEY")
-            if os.environ.get(key, "").strip():
-                report = TrafficAgent(make_source("live", config), config).run()
-                if report.get("is_simulated") is False:
-                    context["traffic"] = {k: report[k] for k in ("status", "retrieved_at", "summary")}
-        except Exception:
-            context["traffic"] = {"status": "UNAVAILABLE"}
-        return context
+        report = _obj(result.get("traffic_evidence"))
+        view = result.get("traffic_assessment") or {}
+        return {"permissions": {state.value: sorted(items) for state, items in STATE_CAPABILITIES.items()},
+                "external": sorted(REAL_WORLD_CAPABILITIES),
+                "rules": load_state_config()["rules"],
+                "traffic": {"status": view.get("status", "UNAVAILABLE"),
+                            "retrieved_at": view.get("retrieved_at"),
+                            "is_simulated": view.get("is_simulated"),
+                            "source": view.get("source"), "reasons": view.get("reasons", []),
+                            "assessment": view,
+                            "summary": {**_obj(report.get("summary")), "routes": view.get("routes", {})}}}
 
     def _real(self) -> dict[str, Any]:
         doc = self._base("real", False)
@@ -704,12 +701,15 @@ class DashboardService:
                 weather_error = None
             except Exception as exc:  # weather failure is shown, never hidden
                 weather, weather_error = None, f"{type(exc).__name__}: {exc}"
+            try:
+                traffic = self.traffic_fetcher()
+            except Exception:
+                traffic = {"status": "DATA_UNAVAILABLE"}
             audit = self._audit()
             result = run_river_workflow(self.service, audit, mode="live",
                                         disaster_state=state, weather=weather,
-                                        state_record=persisted, include_evidence=True)
+                                        state_record=persisted, include_evidence=True, traffic=traffic)
             doc.update(self._assemble(result, audit, persisted, basis, problem))
-            doc["monitoring"] = self._monitoring_context()
             # Model evidence is attached only after the observed-evidence workflow.
             # It cannot enter risk/state/capability decisions made above.
             analysis = self.analysis()
@@ -790,6 +790,7 @@ class DashboardService:
         return {
             "run_id": result.get("run_id"),
             "decision_id": result.get("decision_id"),
+            "monitoring": self._monitoring_context(result),
             "weather": weather_block(result.get("weather_evidence")),
             "river": river_block(result, evidence, river_service or self.service,
                                  extra_roots),

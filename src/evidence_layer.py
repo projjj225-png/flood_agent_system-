@@ -681,7 +681,8 @@ def build_evidence_layer(evidence: Any, weather: Any, reverification: Any,
                          evidence_assessment: dict[str, Any], risk: Any,
                          station_cfg: dict[str, Any], simulated_station: str | None,
                          decision_time: datetime, audit_log: Any, run_id: str,
-                         settings: dict[str, Any] | None = None) -> dict[str, Any]:
+                         settings: dict[str, Any] | None = None,
+                         traffic: Any = None) -> dict[str, Any]:
     """Records + validation + claims, audited. Never raises for bad evidence."""
     settings = settings or load_settings()
     fresh_ref = parse_timestamp(_obj(_obj(evidence).get("freshness")).get("reference_time")
@@ -701,6 +702,38 @@ def build_evidence_layer(evidence: Any, weather: Any, reverification: Any,
     claims = evaluate_claims(river, comparisons, weather_rec, reverification,
                              evidence_assessment, risk, evidence)
 
+    if traffic is not None:
+        from src.traffic_integration import assess_traffic
+        from src.risk_assessment import assessment_mode_for
+        view = assess_traffic(traffic, assessment_mode_for(evidence),
+                              reference if simulated else decision_time)
+        tid = view["evidence_id"] or record_id("TRAFFIC_ROUTES", {"status": "UNAVAILABLE"})
+        findings = [_finding(code, "warning", code.replace("_", " ").lower())
+                    for code in view["reasons"]]
+        records.append({
+            "evidence_id": tid, "kind": "TRAFFIC_ROUTES",
+            "evidence_class": SIMULATED if view["is_simulated"] else
+                              LIVE_UNVERIFIED if view["routes"] else UNAVAILABLE,
+            "source": {"label": "SIMULATED_TEST_DATA" if view["is_simulated"] else "TOMTOM",
+                       "name": view["source"], "provider": "TomTom"},
+            "measurement_basis": "Vehicle probe traffic; retrieval time is an age proxy.",
+            "observed_at": None, "retrieved_at": view["retrieved_at"],
+            "value": view["routes"], "verification": {"status": "PROVIDER_REPORTED"},
+            "freshness": {"status": "FRESH" if view["routes"] else "UNKNOWN",
+                          "age_hours": view["age_hours"], "max_age_hours": view["max_age_hours"]},
+            "quality": {"status": view["status"]},
+            "uncertainty": ["No provider observation timestamp; road conditions can change."],
+            "limitations": ["Configured prototype routes; free traffic flow is not proof of flood safety."],
+            "validation": _validation(findings)})
+        claims.append({"claim_id": "C7_EVACUATION_ROUTES_USABLE",
+                       "statement": "All configured evacuation routes have usable traffic conditions.",
+                       "status": (SIMULATED_ONLY if view["is_simulated"] else ACCEPTED)
+                                 if view["all_routes_usable"] else REJECTED if view["blocked_routes"] else INSUFFICIENT,
+                       "safety_critical": True,
+                       "supporting_evidence_ids": [tid] if view["all_routes_usable"] else [],
+                       "contradicting_evidence_ids": [tid] if view["blocked_routes"] else [],
+                       "explanation": view["reasons"] or ["All configured routes are FREE_FLOW or MODERATE."],
+                       "authorizes_actions": False})
     audit_ok = True
     for record in records:
         audit_ok &= bool(audit_log.log(

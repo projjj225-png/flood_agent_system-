@@ -363,10 +363,10 @@ class FailsOnEvent(AuditLog):
 
 
 @pytest.mark.parametrize("event", ["risk_assessment_completed", "river_workflow_completed"])
-def test_late_audit_failure_revokes_every_real_world_decision(tmp_path, event):
+def test_late_audit_failure_revokes_every_real_world_decision(tmp_path, event, usable_live_traffic):
     result = run_river_workflow(make_service(tmp_path, clean_live_session()),
                                 FailsOnEvent(tmp_path / "wf.jsonl", event), mode="live",
-                                disaster_state=STATE)
+                                disaster_state=STATE, traffic=usable_live_traffic)
     assert result["real_world_authorization"] == "RESTRICTED"
     for d in result["capability_decisions"]:
         if d["capability_class"] == "REAL_WORLD":

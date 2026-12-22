@@ -232,20 +232,20 @@ function agents(d: Doc) {
       "Traffic Monitoring",
       Car,
       t?.status || "Not connected",
-      "TomTom",
+      t?.is_simulated ? "SIMULATED traffic" : "TomTom",
       t?.retrieved_at,
-      t?.summary
+      t?.summary?.segments_total != null
         ? t.summary.segments_available +
           " of " +
           t.summary.segments_total +
           " segments available"
         : "No road observations",
-      t?.summary ? "Advisory only" : "Unavailable",
-      t?.summary
+      t?.is_simulated ? "SIMULATION ONLY" : "Provider-reported route evidence",
+      t?.summary && Object.keys(t.summary.routes).length > 0
         ? Object.entries(t.summary.routes)
             .map(([id, v]) => id + " · " + v)
-            .join(", ")
-        : "Route conditions unknown.",
+            .join(", ") + (t.reasons?.length ? " ? " + t.reasons.map(label).join(", ") : "")
+        : t?.reasons?.map(label).join(", ") || "Route conditions unknown.",
     ],
     [
       "Evidence Verification",
