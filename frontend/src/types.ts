@@ -295,6 +295,7 @@ export interface LLMReview {
   distinct_models?: number;
   reports: Record<string, {
     role: string; model: string; status: string; error_code?: string;
+    http_status?: number; provider_code?: string; retry_after_seconds?: number;
     grounding_score: number | null;
     claims: {fact_id: string; statement: string; evidence_ids: string[]}[];
     advisories: {code: string; message: string; evidence_ids: string[]}[];

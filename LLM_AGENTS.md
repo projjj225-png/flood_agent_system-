@@ -8,8 +8,28 @@ score. The evidence trust score remains a separate measure.
 
 ## Configure your OpenAI-compatible endpoint
 
-Inference is disabled by default. No model or paid provider is silently selected.
-Set these variables in the shell that launches the backend, replacing the examples
+The checked-in configuration selects Groq at `https://api.groq.com/openai/v1`:
+weather, river, and traffic use `openai/gpt-oss-20b`; reviewer and coordinator use
+`openai/gpt-oss-120b`. It uses strict JSON Schema responses and
+`max_completion_tokens`. The API key is read from `FLOOD_LLM_API_KEY`.
+Inference remains opt-in: after setting the key locally, start with
+`python -m src.river_api --port 8766 --llm`. No endpoint or model environment
+variables are needed for this saved configuration. Environment settings override
+the saved defaults; per-role settings take precedence over common model settings.
+Groq documents support for strict structured outputs for both selected models:
+[Groq structured outputs](https://console.groq.com/docs/structured-outputs).
+Live acceptance testing is still required with your account credentials.
+
+The GPT-OSS configuration uses `reasoning_effort: "low"` and requests compact
+reports to reduce incomplete responses within the existing 1,800-token cap.
+Groq supports this effort setting for both selected models. Remove the setting
+or set it to `null` when using a provider/model that does not support it.
+`OUTPUT_TOKEN_LIMIT` identifies a `length` finish reason; `CONTENT_FILTERED`
+identifies filtering; other abnormal stops remain `INCOMPLETE_RESPONSE`.
+Partial generated output is never accepted as a verified report.
+
+Inference is disabled by default. To use a different provider or model selection,
+set these variables in the shell that launches the backend, replacing the examples
 with your endpoint and its actual model IDs:
 
 ```powershell
@@ -39,9 +59,9 @@ for loopback HTTP servers. Redirects are rejected. For a local server without
 authentication, explicitly set `require_api_key` to `false`.
 
 The provider must support Chat Completions JSON responses. Configuration defaults
-to `response_format: "json_schema"` and `token_parameter: "max_tokens"`. If your
+to `response_format: "json_schema"` and `token_parameter: "max_completion_tokens"`. If your
 provider supports JSON mode but not strict schemas, use `"json_object"`; if it
-requires the newer token field, use `"max_completion_tokens"`. The same local
+requires the older token field, use `"max_tokens"`. The same local
 verification applies in both modes. See the official
 [Chat Completions API](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
 and [structured-output guide](https://developers.openai.com/api/docs/guides/structured-outputs).
@@ -103,6 +123,16 @@ to the configured provider. Raw source text, filesystem paths, and credentials
 are excluded from prompts. Error bodies and rejected model prose are not logged.
 Provider failures are reported with fixed error codes; existing deterministic
 outputs remain available.
+
+Provider failures now also expose the HTTP status, an allowlisted provider error
+code when available, and a numeric `retry-after` delay. Messages and failed
+generations are discarded. After a rate-limited review, the process observes the
+provider delay before allowing another review (or the configured minimum interval
+when no delay is supplied). There are still no automatic retries. Strict-schema
+requests avoid duplicating the schema in the prompt, and upstream reports omit
+redundant rendered text to reduce token usage. These measures do not guarantee
+availability within your account quota. Restart the backend after code changes;
+old cached reports cannot gain diagnostics that were not recorded originally.
 
 Offline verification:
 

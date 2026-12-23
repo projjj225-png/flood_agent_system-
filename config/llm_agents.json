@@ -1,22 +1,24 @@
 {
   "version": "flood-llm-v1",
   "enabled": false,
+  "base_url": "https://api.groq.com/openai/v1",
   "base_url_env": "FLOOD_LLM_BASE_URL",
   "api_key_env": "FLOOD_LLM_API_KEY",
   "require_api_key": true,
   "require_multiple_models": true,
   "response_format": "json_schema",
-  "token_parameter": "max_tokens",
+  "token_parameter": "max_completion_tokens",
   "max_output_tokens": 1800,
+  "reasoning_effort": "low",
   "timeout_seconds": 12,
   "max_response_bytes": 131072,
   "minimum_interval_seconds": 60,
   "cache_seconds": 300,
   "models": {
-    "weather": "",
-    "river": "",
-    "traffic": "",
-    "reviewer": "",
-    "coordinator": ""
+    "weather": "openai/gpt-oss-20b",
+    "river": "openai/gpt-oss-20b",
+    "traffic": "openai/gpt-oss-20b",
+    "reviewer": "openai/gpt-oss-120b",
+    "coordinator": "openai/gpt-oss-120b"
   }
 }

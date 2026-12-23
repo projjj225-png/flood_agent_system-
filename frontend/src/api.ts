@@ -54,6 +54,9 @@ function validLLM(v: unknown, simulated: boolean, decision: unknown): boolean {
       && (v.status !== "COMPLETED" || r.status === "VERIFIED")
       && (r.grounding_score === null || trustNumber(r.grounding_score))
       && (r.error_code === undefined || typeof r.error_code === "string")
+      && (r.http_status === undefined || (Number.isInteger(r.http_status) && Number(r.http_status) >= 100 && Number(r.http_status) <= 599))
+      && (r.provider_code === undefined || typeof r.provider_code === "string")
+      && (r.retry_after_seconds === undefined || (typeof r.retry_after_seconds === "number" && Number.isFinite(r.retry_after_seconds) && r.retry_after_seconds >= 0))
       && Array.isArray(r.claims) && r.claims.every(c => isRecord(c) && typeof c.fact_id === "string"
         && typeof c.statement === "string" && strings(c.evidence_ids))
       && Array.isArray(r.advisories) && r.advisories.every(a => isRecord(a) && typeof a.code === "string"

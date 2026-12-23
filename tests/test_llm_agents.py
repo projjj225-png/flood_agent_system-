@@ -46,6 +46,30 @@ def workflow(tmp_path):
     return run_risk_scenario("simulated-high-risk", make_service(tmp_path), AuditLog(tmp_path / "base.jsonl"))
 
 
+def test_saved_provider_settings_and_environment_precedence(tmp_path, monkeypatch):
+    config = load_config()
+    for name in ("FLOOD_LLM_BASE_URL", "FLOOD_LLM_MODEL", "FLOOD_LLM_REVIEW_MODEL",
+                 *("FLOOD_LLM_" + role.upper() + "_MODEL" for role in ROLES)):
+        monkeypatch.delenv(name, raising=False)
+    config["base_url"] = "https://saved.example/v1"
+    config["models"] = {role: "saved-review" if role in ("reviewer", "coordinator") else "saved-analyst" for role in ROLES}
+    path = tmp_path / "llm.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    loaded = load_config(path)
+    assert loaded["base_url"] == "https://saved.example/v1"
+    assert loaded["models"]["weather"] == "saved-analyst"
+    assert loaded["models"]["coordinator"] == "saved-review"
+    monkeypatch.setenv("FLOOD_LLM_BASE_URL", "https://override.example/v1")
+    monkeypatch.setenv("FLOOD_LLM_MODEL", "override-analyst")
+    monkeypatch.setenv("FLOOD_LLM_REVIEW_MODEL", "override-review")
+    monkeypatch.setenv("FLOOD_LLM_TRAFFIC_MODEL", "override-traffic")
+    loaded = load_config(path)
+    assert loaded["base_url"] == "https://override.example/v1"
+    assert loaded["models"]["weather"] == "override-analyst"
+    assert loaded["models"]["coordinator"] == "override-review"
+    assert loaded["models"]["traffic"] == "override-traffic"
+
+
 @pytest.fixture
 def packet(workflow):
     return packet_for(build_snapshot(workflow), "river")
@@ -210,10 +234,74 @@ def test_compatible_transport_schema_and_secrets(cfg, packet, monkeypatch):
     assert request["allow_redirects"] is False and "tools" not in request["json"]
     assert "test-secret" not in json.dumps(request["json"])
     assert request["json"]["response_format"]["json_schema"]["strict"] is True
+    assert "response_schema" not in json.loads(request["json"]["messages"][1]["content"])
+
+
+def test_http_diagnostics_do_not_expose_provider_text(cfg, packet, monkeypatch):
+    monkeypatch.setenv(cfg["api_key_env"], "test-secret")
+    response = Response(json.dumps({"error": {"code": "json_validate_failed",
+        "message": "secret-key", "failed_generation": "private generated text"}}).encode(), 400)
+    client = CompatibleClient(cfg, lambda *a, **kw: response)
+    with pytest.raises(ProviderError) as caught:
+        client.generate("river", "model", packet)
+    assert caught.value.details == {"http_status": 400, "provider_code": "json_validate_failed"}
+    assert "secret-key" not in str(caught.value) + json.dumps(caught.value.details)
+
+
+def test_provider_retry_after_blocks_new_reviews(cfg, workflow, tmp_path):
+    clock = [0]
+    class LimitedClient(FakeClient):
+        def generate(self, role, model, packet):
+            if role == "coordinator":
+                raise ProviderError("RATE_LIMITED", 429, retry_after_seconds=120)
+            return super().generate(role, model, packet)
+    client = LimitedClient()
+    runner = Orchestrator(cfg, client, monotonic=lambda: clock[0])
+    audit = AuditLog(tmp_path / "cooldown.jsonl")
+    result = runner.run(workflow, audit)
+    assert result["reports"]["coordinator"]["http_status"] == 429
+    before = len(client.calls)
+    clock[0] = 61
+    changed = copy.deepcopy(workflow); changed["decision_id"] = "0" * 64
+    assert runner.run(changed, audit)["status"] == "RATE_LIMITED"
+    assert len(client.calls) == before
+
+
+def test_retry_after_header_preserved(cfg, packet, monkeypatch):
+    monkeypatch.setenv(cfg["api_key_env"], "test-secret")
+    response = Response(b'{}', 429)
+    response.headers = {"retry-after": "65.5"}
+    client = CompatibleClient(cfg, lambda *a, **kw: response)
+    with pytest.raises(ProviderError) as caught:
+        client.generate("river", "model", packet)
+    assert caught.value.details == {"http_status": 429, "retry_after_seconds": 66}
+
+
+@pytest.mark.parametrize("effort", [None, "low"])
+def test_optional_reasoning_effort(cfg, packet, monkeypatch, effort):
+    monkeypatch.setenv(cfg["api_key_env"], "test-secret")
+    cfg["reasoning_effort"] = effort
+    def post(*args, **kwargs):
+        body = kwargs["json"]
+        assert body.get("reasoning_effort") == effort
+        if effort is None:
+            assert "reasoning_effort" not in body
+        return Response(json.dumps(envelope(packet)).encode())
+    CompatibleClient(cfg, post).generate("river", "model", packet)
+
+
+@pytest.mark.parametrize("finish,code", [("content_filter", "CONTENT_FILTERED"), (None, "INCOMPLETE_RESPONSE")])
+def test_abnormal_completion_is_not_accepted(cfg, packet, monkeypatch, finish, code):
+    monkeypatch.setenv(cfg["api_key_env"], "test-secret")
+    body = envelope(packet)
+    body["choices"][0]["finish_reason"] = finish
+    client = CompatibleClient(cfg, lambda *a, **kw: Response(json.dumps(body).encode()))
+    with pytest.raises(ProviderError, match=code):
+        client.generate("river", "model", packet)
 
 
 @pytest.mark.parametrize("case,code", [("refusal", "MODEL_REFUSED"), ("tools", "TOOLS_NOT_ALLOWED"),
-    ("length", "INCOMPLETE_RESPONSE"), ("invalid", "INVALID_PROVIDER_RESPONSE"), ("large", "RESPONSE_TOO_LARGE"),
+    ("length", "OUTPUT_TOKEN_LIMIT"), ("invalid", "INVALID_PROVIDER_RESPONSE"), ("large", "RESPONSE_TOO_LARGE"),
     ("timeout", "PROVIDER_TIMEOUT"), ("429", "RATE_LIMITED"), ("401", "AUTH_FAILED")])
 def test_provider_failures_are_bounded_and_sanitized(cfg, packet, monkeypatch, case, code):
     monkeypatch.setenv(cfg["api_key_env"], "test-secret")

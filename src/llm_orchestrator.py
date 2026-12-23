@@ -23,11 +23,12 @@ def empty_result(status, reason):
 def load_config(path=CONFIG_PATH):
     cfg = json.loads(Path(path).read_text(encoding="utf-8"))
     cfg["enabled"] = os.environ.get("FLOOD_LLM_ENABLED", str(cfg.get("enabled", False))).lower() in ("1", "true")
-    cfg["base_url"] = os.environ.get(cfg["base_url_env"], "").strip()
+    cfg["base_url"] = os.environ.get(cfg["base_url_env"], cfg.get("base_url", "")).strip()
     common = os.environ.get("FLOOD_LLM_MODEL", "").strip()
     review = os.environ.get("FLOOD_LLM_REVIEW_MODEL", common).strip()
     cfg["models"] = {role: os.environ.get("FLOOD_LLM_" + role.upper() + "_MODEL", "").strip()
-                     or cfg["models"].get(role) or (review if role in ("reviewer", "coordinator") else common) for role in ROLES}
+                     or (review if role in ("reviewer", "coordinator") else common)
+                     or cfg["models"].get(role, "") for role in ROLES}
     return validate_config(cfg)
 
 
@@ -44,6 +45,8 @@ def validate_config(cfg):
             raise ValueError("Invalid LLM bound: " + key)
     if cfg.get("response_format") not in ("json_schema", "json_object") or cfg.get("token_parameter") not in ("max_tokens", "max_completion_tokens"):
         raise ValueError("Invalid provider compatibility settings")
+    if cfg.get("reasoning_effort") not in (None, "low", "medium", "high"):
+        raise ValueError("Invalid reasoning effort")
     if not isinstance(cfg.get("models"), dict) or set(cfg["models"]) != set(ROLES) or any(
             not isinstance(v, str) or len(v) > 150 for v in cfg["models"].values()):
         raise ValueError("Five role models are required")
@@ -59,6 +62,7 @@ class Orchestrator:
         self._lock = threading.Lock()
         self._last_attempt = None
         self._cache = None
+        self._retry_after = 0
         self.client = client
 
     def readiness(self):
@@ -92,6 +96,10 @@ class Orchestrator:
             return empty_result("BUSY", "An LLM review is already running.")
         try:
             now = self.monotonic()
+            if now < self._retry_after:
+                blocked = empty_result("RATE_LIMITED", "Provider cooldown is active; no new review was requested.")
+                blocked["retry_after_seconds"] = int(self._retry_after - now) + 1
+                return blocked
             if self._cache and self._cache[1] == snapshot["snapshot_id"] and now-self._cache[0] < self.config["cache_seconds"]:
                 cached = copy.deepcopy(self._cache[2])
                 cached["cached"] = True
@@ -117,6 +125,7 @@ class Orchestrator:
                     report = verify_response(response, packet)
                 except ProviderError as exc:
                     report = {"role": role, "status": "FAILED", "error_code": str(exc), "claims": [], "advisories": [], "rejections": [], "grounding_score": None}
+                    report.update(exc.details)
                 except Exception:
                     report = {"role": role, "status": "FAILED", "error_code": "AGENT_FAILED", "claims": [], "advisories": [], "rejections": [], "grounding_score": None}
                 report["model"] = self.config["models"][role]
@@ -132,6 +141,10 @@ class Orchestrator:
                 reports["coordinator"] = {"role": "coordinator", "model": self.config["models"]["coordinator"],
                     "status": "SKIPPED", "error_code": "REVIEWER_NOT_VERIFIED", "claims": [], "advisories": [], "rejections": [], "grounding_score": None}
             result["reports"] = reports
+            delays = [r.get("retry_after_seconds", self.config["minimum_interval_seconds"])
+                      for r in reports.values() if r.get("error_code") == "RATE_LIMITED"]
+            if delays:
+                self._retry_after = self.monotonic() + max(delays)
             result["disagreements"] = [{"role": role, **item} for role, report in reports.items() for item in report["rejections"]]
             if any(r["status"] != "VERIFIED" for r in reports.values()):
                 result.update(status="PARTIAL", reason="Some roles abstained, failed, or returned unsupported claims; review the per-role status.")

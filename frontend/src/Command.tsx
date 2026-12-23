@@ -736,6 +736,9 @@ export function LLMReviewPanel({ review }: { review: Doc["llm"] }) {
       <Row name="Response grounding" v={report.grounding_score == null ? "Unavailable" : `${report.grounding_score.toFixed(1)} / 100`} />
       <p>Claim and citation matching only; separate from the evidence trust score.</p>
       {report.error_code && <p>{label(report.error_code)}</p>}
+      {report.http_status && <p>Provider HTTP status: {report.http_status}</p>}
+      {report.provider_code && <p>Provider code: {report.provider_code}</p>}
+      {report.retry_after_seconds != null && <p>Provider requested a wait of {report.retry_after_seconds} seconds when this report was generated.</p>}
       {report.claims.map(claim => <p key={claim.fact_id}>{claim.statement}<br /><small>Evidence: {claim.evidence_ids.join(", ")}</small></p>)}
       {report.advisories.map(advice => <p key={advice.code}>{advice.message}<br /><small>Evidence: {advice.evidence_ids.join(", ")}</small></p>)}
       {report.rejections.map((r, i) => <p key={i}>Rejected: {label(r.code)}{r.fact_id ? ` (${r.fact_id})` : ""}</p>)}
