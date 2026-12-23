@@ -720,6 +720,29 @@ function States({ d }: { d: Doc }) {
     </>
   );
 }
+export function LLMReviewPanel({ review }: { review: Doc["llm"] }) {
+  return <Panel name="Multi-model evidence review" sub={review?.is_simulated ? "SIMULATED EVIDENCE" : "Advisory only"}>
+    <Row name="Review status" v={review?.status || "Unavailable"} />
+    <p>{review?.reason || "No LLM review was supplied by the backend."}</p>
+    <p>{review?.disclaimer || "Reports cannot authorize actions or change flood risk or disaster state."}</p>
+    {review?.snapshot_id && <>
+      <Row name="Evidence scope" v={review.scope} />
+      <Row name="Distinct models" v={String(review.distinct_models)} />
+      <Row name="Cached report" v={review.cached ? "Yes, matching snapshot" : "No"} />
+      <small>Snapshot: {review.snapshot_id}</small>
+    </>}
+    {Object.entries(review?.reports || {}).map(([role, report]) => <details key={role}>
+      <summary>{label(role)} · {report.status} · {report.model}</summary>
+      <Row name="Response grounding" v={report.grounding_score == null ? "Unavailable" : `${report.grounding_score.toFixed(1)} / 100`} />
+      <p>Claim and citation matching only; separate from the evidence trust score.</p>
+      {report.error_code && <p>{label(report.error_code)}</p>}
+      {report.claims.map(claim => <p key={claim.fact_id}>{claim.statement}<br /><small>Evidence: {claim.evidence_ids.join(", ")}</small></p>)}
+      {report.advisories.map(advice => <p key={advice.code}>{advice.message}<br /><small>Evidence: {advice.evidence_ids.join(", ")}</small></p>)}
+      {report.rejections.map((r, i) => <p key={i}>Rejected: {label(r.code)}{r.fact_id ? ` (${r.fact_id})` : ""}</p>)}
+    </details>)}
+  </Panel>;
+}
+
 export function TrustScorePanel({ trust }: { trust: Doc["trust"] }) {
   return <Panel name="Evidence Trust Score" sub={trust?.data_label || "Evidence reliability"}>
     <Row name="Score" v={trust?.status === "SCORED" && trust.score != null ? `${trust.score.toFixed(1)} / 100` : "Unavailable"} />
@@ -868,6 +891,7 @@ function Live({
             <WeatherSection doc={d} />
             <RiverSection doc={d} />
           </details>
+          <LLMReviewPanel review={d.llm} />
         </>
       );
     case 2:

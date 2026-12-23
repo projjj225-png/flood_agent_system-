@@ -286,9 +286,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--state-file", default="outputs/state/real_state.json",
                         help="Real-scope state record shown by /dashboard (read only; never "
                              "written by the API).")
+    parser.add_argument("--llm", action="store_true", help="Enable configured LLM advisory reviews (up to five provider calls per evaluation).")
     parser.add_argument("--no-dashboard", action="store_true",
                         help="Serve only the original /health and /river routes.")
     args = parser.parse_args(argv)
+    if args.llm:
+        os.environ["FLOOD_LLM_ENABLED"] = "1"
     try:
         service = RiverEvidenceService.from_file(args.config)
     except ValueError as exc:

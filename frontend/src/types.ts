@@ -279,7 +279,32 @@ export interface EvidenceTrust {
     factors: Record<string, {score: number; weight: number; contribution: number; explanation: string}>}>;
 }
 
+export interface LLMReview {
+  schema_version: string;
+  status: string;
+  reason: string;
+  disclaimer: string;
+  authorizes_actions: false;
+  affects_risk_assessment: false;
+  affects_disaster_state: false;
+  scope?: string;
+  is_simulated?: boolean;
+  snapshot_id?: string;
+  decision_id?: string;
+  cached?: boolean;
+  distinct_models?: number;
+  reports: Record<string, {
+    role: string; model: string; status: string; error_code?: string;
+    grounding_score: number | null;
+    claims: {fact_id: string; statement: string; evidence_ids: string[]}[];
+    advisories: {code: string; message: string; evidence_ids: string[]}[];
+    rejections: {code: string; fact_id?: string | null}[];
+  }>;
+  disagreements: {role: string; code: string; fact_id?: string | null}[];
+}
+
 export interface DashboardDoc {
+  llm?: LLMReview;
   trust?: EvidenceTrust;
   monitoring?: {permissions:Record<string,string[]>;external:string[];rules?:Record<string,{to:string;when:string[];min_hours:number;min_observations:number;max_gap_hours:number|null}[]>; traffic:{status:string;retrieved_at?:string|null;is_simulated?:boolean|null;source?:string|null;reasons?:string[];summary?:{segments_available?:number;segments_total?:number;routes:Record<string,string>}}};
   lstm_forecast?: { live: LiveForecast[]; evaluation: NonNullable<NonNullable<AnalysisDoc["forecast"]>["evaluation"]> };

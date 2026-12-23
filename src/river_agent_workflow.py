@@ -385,6 +385,7 @@ def run_river_workflow(
     state_config: dict[str, Any] | None = None,
     include_evidence: bool = False,
     traffic: dict[str, Any] | None = None,
+    llm_orchestrator: Any = None,
 ) -> dict[str, Any]:
     """Run the full river workflow once. Never raises for evidence problems.
 
@@ -682,11 +683,15 @@ def run_river_workflow(
                   real_world_authorization=real_world_authorization,
                   capabilities_allowed=[d["capability"] for d in decisions if d["allowed"]],
                   capabilities_denied=[d["capability"] for d in decisions if not d["allowed"]])
+    from src.llm_orchestrator import review_workflow
+    result["llm"] = review_workflow(result, audit_log, llm_orchestrator)
     result["workflow_audit_events_written"] = audit_log.events_written
     result["workflow_audit_write_errors"] = list(audit_log.write_errors)
     if audit_log.write_errors:
         from src.trust_score import unavailable
         result["trust"] = unavailable("WORKFLOW_AUDIT_INCOMPLETE")
+        from src.llm_orchestrator import empty_result
+        result["llm"] = empty_result("AUDIT_FAILED", "Workflow audit is incomplete; LLM review is unavailable.")
         # An incomplete audit trail never leaves a real-world permission standing,
         # neither in the summary nor in the individual decisions.
         result["real_world_authorization"] = result["authorization"] = "RESTRICTED"
@@ -716,6 +721,7 @@ def run_simulated_scenario(
     risk_config: dict[str, Any] | None = None,
     state_record: dict[str, Any] | None = None,
     traffic: dict[str, Any] | None = None,
+    llm_orchestrator: Any = None,
 ) -> dict[str, Any]:
     """Simulated workflow whose scenario selects the simulated SOURCE FILES compared.
 
@@ -734,7 +740,8 @@ def run_simulated_scenario(
                               independent_paths=sources["independent_paths"],
                               run_id=run_id, scenario=scenario, weather=weather,
                               risk_config=risk_config, state_record=state_record,
-                              traffic=traffic if traffic is not None else scenario_traffic(scenario, as_of))
+                              traffic=traffic if traffic is not None else scenario_traffic(scenario, as_of),
+                              llm_orchestrator=llm_orchestrator)
 
 
 def run_risk_scenario(
@@ -748,6 +755,7 @@ def run_risk_scenario(
     state_record: dict[str, Any] | None = None,
     include_evidence: bool = False,
     traffic: dict[str, Any] | None = None,
+    llm_orchestrator: Any = None,
 ) -> dict[str, Any]:
     """Simulated workflow for one risk scenario (fabricated river + weather files).
 
@@ -780,7 +788,8 @@ def run_risk_scenario(
                               run_id=run_id, scenario=scenario, weather=weather,
                               risk_config=risk_config, state_record=state_record,
                               include_evidence=include_evidence,
-                              traffic=traffic if traffic is not None else scenario_traffic(scenario, as_of))
+                              traffic=traffic if traffic is not None else scenario_traffic(scenario, as_of),
+                              llm_orchestrator=llm_orchestrator)
 
 
 def _load_weather_option(value: str | None,
@@ -816,6 +825,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--weather", default=None,
                         help="Weather evidence for the risk assessment: none (default), "
                              "live (calls Open-Meteo), or a weather JSON file.")
+    parser.add_argument("--llm", action="store_true", help="Enable bounded LLM reviews using config/llm_agents.json and environment settings.")
     parser.add_argument("--traffic", default="auto",
                         help="auto (live for live/auto, fabricated in simulations), none, live, or saved traffic JSON")
     parser.add_argument("--capability", action="append", default=None,
@@ -826,6 +836,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="Replay time for simulated/historical modes "
                              "(simulated default 2026-10-10T12:00:00+00:00).")
     args = parser.parse_args(argv)
+    if args.llm:
+        import os
+        os.environ["FLOOD_LLM_ENABLED"] = "1"
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
 

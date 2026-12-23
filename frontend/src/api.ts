@@ -29,6 +29,38 @@ function validTrust(t: unknown, simulated: boolean): boolean {
       && trustNumber(f.contribution) && typeof f.explanation === "string"));
 }
 
+function validLLM(v: unknown, simulated: boolean, decision: unknown): boolean {
+  if (!isRecord(v) || v.schema_version !== "1.0" || typeof v.reason !== "string"
+      || typeof v.disclaimer !== "string" || v.authorizes_actions !== false
+      || v.affects_risk_assessment !== false || v.affects_disaster_state !== false
+      || !isRecord(v.reports) || !Array.isArray(v.disagreements)
+      || !["DISABLED", "NOT_CONFIGURED", "BLOCKED", "BUSY", "RATE_LIMITED", "AUDIT_FAILED", "UNAVAILABLE", "COMPLETED", "PARTIAL"].includes(String(v.status))) return false;
+  const complete = ["COMPLETED", "PARTIAL"].includes(String(v.status));
+  const roles = ["weather", "river", "traffic", "reviewer", "coordinator"];
+  if (complete ? Object.keys(v.reports).length !== roles.length || !roles.every(role => Object.prototype.hasOwnProperty.call(v.reports, role))
+    : Object.keys(v.reports).length !== 0) return false;
+  if (complete &&
+      (v.is_simulated !== simulated || (simulated ? v.scope !== "simulated" : !["real", "historical"].includes(String(v.scope)))
+       || typeof v.snapshot_id !== "string" || !/^[a-f0-9]{64}$/.test(v.snapshot_id)
+       || v.decision_id !== decision || typeof v.cached !== "boolean"
+       || !Number.isInteger(v.distinct_models) || Number(v.distinct_models) < 1)) return false;
+  const rejection = (r: unknown) => isRecord(r) && typeof r.code === "string"
+    && (r.fact_id == null || typeof r.fact_id === "string");
+  return v.disagreements.every(r => rejection(r) && isRecord(r) && typeof r.role === "string")
+    && Object.entries(v.reports).every(([role, r]) =>
+      roles.includes(role)
+      && isRecord(r) && r.role === role && typeof r.model === "string"
+      && ["VERIFIED", "PARTIAL", "REJECTED", "ABSTAINED", "FAILED", "SKIPPED"].includes(String(r.status))
+      && (v.status !== "COMPLETED" || r.status === "VERIFIED")
+      && (r.grounding_score === null || trustNumber(r.grounding_score))
+      && (r.error_code === undefined || typeof r.error_code === "string")
+      && Array.isArray(r.claims) && r.claims.every(c => isRecord(c) && typeof c.fact_id === "string"
+        && typeof c.statement === "string" && strings(c.evidence_ids))
+      && Array.isArray(r.advisories) && r.advisories.every(a => isRecord(a) && typeof a.code === "string"
+        && typeof a.message === "string" && strings(a.evidence_ids))
+      && Array.isArray(r.rejections) && r.rejections.every(rejection));
+}
+
 export function parseDashboard(value: unknown): Result<DashboardDoc> {
   if (!isRecord(value)) return { ok: false, error: "Invalid dashboard response: expected an object." };
   if (typeof value.error === "string") return { ok: false, error: value.error };
@@ -42,6 +74,9 @@ export function parseDashboard(value: unknown): Result<DashboardDoc> {
   if (typeof value.data_label !== "string") return { ok: false, error: "Malformed dashboard data label." };
   if (value.trust !== undefined && !validTrust(value.trust, value.is_simulated)) {
     return { ok: false, error: "Malformed or mislabelled evidence trust score." };
+  }
+  if (value.llm !== undefined && !validLLM(value.llm, value.is_simulated, value.decision_id)) {
+    return { ok: false, error: "Malformed or mislabelled LLM review." };
   }
 
   const mode = value.mode as Mode;

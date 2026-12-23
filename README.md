@@ -22,6 +22,8 @@ is months old), real historical CWC telemetry 2021â€“2025, and simulated te
 
 **Evidence trust scoring is implemented:** see [Evidence trust scoring](#evidence-trust-scoring).
 
+**Multi-model orchestration and response verification:** five advisory LLM roles are integrated with the shared workflow and Agent Monitoring dashboard. Inference is opt-in and requires your OpenAI-compatible endpoint and at least two model IDs. See [setup, verification boundaries, and operational limits](LLM_AGENTS.md).
+
 ## Project structure
 
 ```

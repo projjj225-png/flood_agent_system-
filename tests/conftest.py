@@ -3,6 +3,7 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def offline_traffic(monkeypatch):
+    monkeypatch.setenv("FLOOD_LLM_ENABLED", "0")
     monkeypatch.setattr("src.traffic_integration.live_traffic",
                         lambda: {"status": "DATA_UNAVAILABLE"})
 
