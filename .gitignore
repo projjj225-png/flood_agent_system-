@@ -43,5 +43,6 @@ outputs/*_audit.jsonl
 /tests-review.log
 outputs/hybrid-tests.log
 outputs/*.log
+outputs/pytest-tmp/
 .env.*
 !.env.example

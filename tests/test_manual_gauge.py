@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 import secrets
 import threading
+from pathlib import Path
 
 import requests
 
@@ -16,6 +17,9 @@ def test_expiry_wins_over_cache():
 
 def test_manual_route_against_archived_cwc_window(tmp_path,monkeypatch):
     import pytest
+    raw = Path(__file__).resolve().parents[1] / "data/cwc/rwl_tel_hr_cwc_009_2021_2025.csv"
+    if not raw.is_file():
+        pytest.skip("Requires the local CWC export documented in README.md")
     if not REPORT_PATH.exists():
         pytest.skip("Requires trained checkpoint")
     dash = dashboard(tmp_path)

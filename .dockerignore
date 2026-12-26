@@ -1,0 +1,16 @@
+.git
+.venv
+**/__pycache__
+**/.pytest_cache
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+data/raw
+data/cwc/rwl_tel_hr_cwc_009_2021_2025.csv
+outputs/audit
+outputs/hybrid
+outputs/live
+outputs/state
+outputs/simulated_live
+outputs/pytest-tmp

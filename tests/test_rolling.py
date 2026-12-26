@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from datetime import datetime
 import pytest
 from src.rolling_forecast import OUT, H, research_run
@@ -11,6 +12,9 @@ from src.river_service import RiverEvidenceService
 def archived():
     if not (OUT/"report.json").exists():
         pytest.skip("Run src.rolling_forecast first")
+    raw = Path(__file__).resolve().parents[1] / "data/cwc/rwl_tel_hr_cwc_009_2021_2025.csv"
+    if not raw.is_file():
+        pytest.skip("Requires the local CWC export documented in README.md")
     from src.hydro_analysis import load_analysis_inputs
     from src.river_lstm_forecast import evaluate,historical_forecast
     data=load_analysis_inputs()

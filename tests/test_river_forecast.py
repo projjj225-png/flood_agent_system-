@@ -1,10 +1,19 @@
 """CWC LSTM forecasting uses only QC-accepted continuous measured windows."""
 from datetime import datetime, timedelta, timezone
 import json
+from pathlib import Path
+import pytest
 
 from src.hydro_analysis import load_analysis_inputs
 from src import river_lstm_forecast as lstm
 from src.river_forecast import evaluate, forecast_now, public
+
+
+@pytest.fixture(scope="module", autouse=True)
+def require_cwc_export():
+    raw = Path(__file__).resolve().parents[1] / "data/cwc/rwl_tel_hr_cwc_009_2021_2025.csv"
+    if not raw.is_file():
+        pytest.skip("Requires the local CWC export documented in README.md")
 
 
 def accepted_cwc():

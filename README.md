@@ -1596,3 +1596,35 @@ Thresholds must be on the same datum as the data. These readings appear to be re
 The active forecast module uses the existing CWC ingestion and QC path (`src.cwc_adapter` and `src.hydro_analysis`). Training consumes only QC-accepted measured Upper Anicut observations from `data/cwc/`. Windows are formed only within runs of exactly hourly observations; missing hours and long gaps are not interpolated. The data are split chronologically 70/15/15, and MinMaxScaler is fit only on training samples. The validation-selected 12-hour LSTM predicts one hour ahead; +3, +6, +12 and +24 hour horizons recursively feed predictions back into the input window. Persistence remains only as an evaluation baseline.
 
 See [the runbook](FORECAST.md) for training, authenticated gauge batches, historical replay, deployment limits and tests.
+
+## Reproducible checks and local containers
+
+Pytest stores its temporary files under `outputs/pytest-tmp`, inside this project. Run the backend suite from the V3 project directory:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+The raw multi-station CWC export is intentionally not committed. Tests requiring that specific 103 MB file report a skip when it is absent; the other offline tests still run. Put the authorized export at `data/cwc/rwl_tel_hr_cwc_009_2021_2025.csv` to enable those historical forecast and replay checks.
+
+Run the frontend checks from `frontend`:
+
+```powershell
+npm ci
+npm test
+npm run build
+```
+
+The GitHub Actions workflow `.github/workflows/ci.yml` runs the same backend and frontend checks on pushes and pull requests.
+
+Docker Desktop users can build and start the local dashboard with:
+
+```powershell
+docker compose up --build -d
+Invoke-RestMethod http://127.0.0.1:8766/health
+Invoke-WebRequest http://127.0.0.1:5173/
+docker compose logs --tail 100
+docker compose down
+```
+
+The Compose setup keeps both host ports on loopback and stores runtime outputs in the `flood-runtime` named volume. The backend container does not include the local raw CWC export or trained forecast checkpoints, so historical analysis and forecast inference can report unavailable until those inputs are mounted and the model is supplied. The dashboard/API still has no general user login or administrator/officer/viewer RBAC. Keep it on loopback; this container setup is for local research and review, not a public or operational emergency deployment. Real-world actions remain outside the system and require authorized human procedures.
