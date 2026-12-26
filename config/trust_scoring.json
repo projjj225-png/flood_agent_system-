@@ -1,5 +1,11 @@
 {
-  "version": "evidence-trust-v1",
+  "version": "evidence-trust-v2",
+  "conflict_penalty": 15,
+  "recovery_ceiling": 75,
+  "recovery_step": 5,
+  "unchecked_fraction": 0.4,
+  "simulated_provenance": 75,
+  "simulated_agreement": 70,
   "reference": "Prototype evidence-reliability rubric; not a calibrated probability or an authorization rule.",
   "agent_weights": {"river": 0.5, "weather": 0.3, "traffic": 0.2},
   "factor_weights": {"provenance": 0.2, "freshness": 0.2, "quality": 0.2, "completeness": 0.15, "consistency": 0.15, "timestamps": 0.1},

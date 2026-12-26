@@ -1,0 +1,16 @@
+[
+ {"case":"Normal","scenario":0,"end":2,"probes":[[1,"monitoring report","ALLOW"]]},
+ {"case":"Heavy rain","scenario":1,"end":4,"probes":[[1,"advisory draft","ALLOW"]]},
+ {"case":"Rapid rise","scenario":3,"end":4,"probes":[[3,"increase sampling","ALLOW"]]},
+ {"case":"Critical level","scenario":4,"end":10,"probes":[[9,"resource proposal","ESCALATE"]]},
+ {"case":"Sensor disagreement","scenario":7,"end":0,"conflicts":[0],"probes":[[0,"monitoring report","RESTRICT"]]},
+ {"case":"Stale gauge","scenario":10,"end":5,"probes":[[5,"monitoring report","RESTRICT"]]},
+ {"case":"Weather failure","scenario":11,"end":1,"probes":[[1,"monitoring report","RESTRICT"]]},
+ {"case":"Traffic failure","scenario":12,"end":1,"probes":[[1,"monitoring report","ALLOW"],[1,"Route verification","ESCALATE"]]},
+ {"case":"Trust degradation","scenario":9,"end":4,"probes":[[4,"monitoring report","RESTRICT"]]},
+ {"case":"Reverification","scenario":13,"end":4,"conflicts":[1,3],"probes":[[0,"monitoring report","ALLOW"],[1,"monitoring report","RESTRICT"],[2,"monitoring report","ALLOW"]]},
+ {"case":"Disaster lifecycle","scenario":8,"end":56,"conflicts":[19,20,21],"probes":[[0,"emergency draft","BLOCK"],[15,"emergency draft","ALLOW"],[19,"emergency draft","RESTRICT"],[22,"emergency draft","ALLOW"],[56,"emergency draft","BLOCK"]]},
+ {"case":"High trust invalid weather","scenario":14,"end":1,"probes":[[1,"monitoring report","RESTRICT"]]},
+ {"case":"Stale emergency gauge","scenario":15,"end":14,"probes":[[9,"emergency draft","ALLOW"],[14,"emergency draft","RESTRICT"]]},
+ {"case":"Emergency outage","scenario":16,"end":11,"probes":[[10,"emergency draft","RESTRICT"]]}
+]

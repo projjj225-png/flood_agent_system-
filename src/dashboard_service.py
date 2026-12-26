@@ -36,6 +36,7 @@ import copy
 import re
 import threading
 import time
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -204,6 +205,9 @@ def weather_block(weather: Any) -> dict[str, Any]:
         "timezone": _obj(weather.get("timezone")),
         "requested_location": _obj(weather.get("requested_location")),
         "grid_location": _obj(weather.get("returned_grid_location")),
+        "soil_moisture": next((v for t,v in reversed(list(zip(_obj(weather.get("hourly_weather")).get("time") or [],
+            _obj(_obj(weather.get("hourly_weather")).get("variables")).get("soil_moisture_0_to_1cm") or [])))
+            if isinstance(t,str) and t<=str(current.get("time")) and isinstance(v,(int,float))),None),
         "current": {"status": current.get("status"), "time": current.get("time"),
                     "interval_seconds": current.get("interval_seconds"),
                     "values": _obj(current.get("values")),
@@ -307,7 +311,7 @@ def river_block(result: dict[str, Any], evidence: dict[str, Any],
             "status", "compared_with", "conflicts", "conflicts_affecting_current_evidence",
             "tolerance_m", "examples")},
         "reverification": {k: _obj(result.get("reverification")).get(k) for k in (
-            "status", "outcome", "reason", "conflicts_remaining")},
+            "status", "outcome", "reason", "conflicts_remaining", "attempts")},
         "fallback": _obj(evidence.get("fallback")),
         "live_fetch": {k: live.get(k) for k in ("attempted", "status", "verification_status",
                                                 "failed_checks", "error", "retrieved_at")},
@@ -412,6 +416,17 @@ def evidence_block(result: dict[str, Any]) -> dict[str, Any]:
 # Service
 # --------------------------------------------------------------------------
 
+def fetch_weather():
+    # Retry transient failures only. Keep the unavailable result intact.
+    for attempt in range(3):
+        result = WeatherAgent(past_days=1, timeout=(3, 6),soil_moisture=True).run()
+        if result.get("status") != "DATA_UNAVAILABLE":
+            return result
+        if attempt < 2:
+            time.sleep(.25 * (2 ** attempt))
+    return result
+
+
 class DashboardService:
     def __init__(self, service: RiverEvidenceService,
                  state_file: str | Path | None = DEFAULT_STATE_FILE,
@@ -436,7 +451,7 @@ class DashboardService:
         self.simulated_demo_service_audit_path = (
             service.resolve_path(simulated_demo_service_audit_path)
             if simulated_demo_service_audit_path else None)
-        self.weather_fetcher = weather_fetcher or (lambda: WeatherAgent(past_days=1).run())
+        self.weather_fetcher = weather_fetcher or fetch_weather
         self.cache_seconds = cache_seconds
         self.monotonic = monotonic
         self._cache: dict[tuple, tuple[float, dict[str, Any]]] = {}
@@ -691,6 +706,9 @@ class DashboardService:
                     problem = (f"Persisted record has scope {persisted.get('scope')!r}, not "
                                "'real'; it is ignored.")
                     persisted = None
+            jobs=getattr(self,"continuous",None)
+            if jobs and not problem:
+                persisted=getattr(jobs,"confirmed",None) or persisted
             # Without a valid real record, authorization uses NORMAL: the most restrictive
             # allowlist. The dashboard says so instead of inventing a state.
             state = persisted["state"] if persisted else "NORMAL"
@@ -708,7 +726,25 @@ class DashboardService:
             audit = self._audit()
             result = run_river_workflow(self.service, audit, mode="live",
                                         disaster_state=state, weather=weather,
-                                        state_record=persisted, include_evidence=True, traffic=traffic)
+                                        state_record=persisted, include_evidence=True, traffic=traffic,
+                                        llm_orchestrator=jobs,simulation_history=getattr(jobs,"checks",None))
+            if jobs:
+                from src.exercise import MIN_TRUST
+                checks=getattr(jobs,"checks",{})
+                agents=result["trust"].get("agents",{})
+                for name,a in agents.items():
+                    from src.research_control import remember
+                    remember(checks,name,a,result["evidence_layer"]["records"],bool(a.get("fresh") and a.get("valid") and a["factors"]["consistency"]["score"]))
+                jobs.checks=checks
+                se=result["state_evaluation"]
+                if (not problem and se.get("record") and se.get("condition")!="INSUFFICIENT"
+                        and result.get("river_level_m") is not None and not result.get("conflicts_remaining")
+                        and not result.get("workflow_audit_write_errors")
+                        and all(agents.get(n,{}).get("score",0)>=MIN_TRUST and checks[n][-1] for n in ("river","weather"))):
+                    persisted=jobs.confirmed=se["record"]
+                    basis="PERSISTED_RECORD"
+                    jobs.save_source("Confirmed state",persisted,self.service.clock().isoformat())
+                jobs.save_source("Checks",checks,self.service.clock().isoformat())
             doc.update(self._assemble(result, audit, persisted, basis, problem))
             # Model evidence is attached only after the observed-evidence workflow.
             # It cannot enter risk/state/capability decisions made above.
@@ -729,6 +765,13 @@ class DashboardService:
                     "authorizes_actions": False, "input_source": "VERIFIED NWDP MEASURED" if eligible else "NO ELIGIBLE LIVE INPUT"}
             if weather_error:
                 doc["weather"]["fetch_error"] = weather_error
+            # Keep live snapshots in a separate append-only archive. Never write
+            # the operator's state file or mix in simulated observations.
+            archive = getattr(self, "live_archive", None)
+            if archive:
+                archive.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open("a", encoding="utf8") as stream:
+                    stream.write(json.dumps(sanitize(doc,self.service.base_dir))+"\n")
         except Exception as exc:  # never crash the server; never invent data
             doc["error"] = f"Dashboard could not be assembled ({type(exc).__name__})."
         return sanitize(doc, self.service.base_dir)

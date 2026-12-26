@@ -208,6 +208,8 @@ class LiveTrafficSource:
                  timeout: float | tuple[float, float] = DEFAULT_TIMEOUT,
                  session: Any = None):
         self.api_key = api_key
+        self.retry_after = 0
+        self.last_http = None
         self.zoom = zoom
         self.timeout = timeout
         # Anything with a requests-compatible .get() (injectable for tests).
@@ -218,6 +220,7 @@ class LiveTrafficSource:
         params = {
             "point": f"{segment['latitude']},{segment['longitude']}",
             "unit": "KMPH",
+            "openLr": "true",
             "key": "[REDACTED]" if redacted else (self.api_key or ""),
         }
         return f"{BASE_URL.format(zoom=self.zoom)}?{urlencode(params, safe=',[]')}"
@@ -230,24 +233,30 @@ class LiveTrafficSource:
                 "variable, or run with --mode simulated.")
         try:
             response = self.session.get(self.url_for(segment, redacted=False),
-                                        timeout=self.timeout)
+                                        timeout=self.timeout, **({"allow_redirects":False} if isinstance(self.session,requests.Session) else {}))
         except requests.exceptions.Timeout as exc:
             raise TrafficFetchError("NETWORK_TIMEOUT",
-                                    _redact_text(f"Request timed out: {exc}")) from exc
+                                    "TomTom request timed out.") from None
         except requests.exceptions.ConnectionError as exc:
             raise TrafficFetchError("NETWORK_ERROR",
-                                    _redact_text(f"Connection failed: {exc}")) from exc
+                                    "TomTom connection failed.") from None
         except requests.exceptions.RequestException as exc:
             raise TrafficFetchError("REQUEST_FAILED",
-                                    _redact_text(f"Request failed: {exc}")) from exc
+                                    "TomTom request failed.") from None
 
         if response.status_code != 200:
-            raise _http_error(response.status_code, _safe_json(response))
+            self.last_http=response.status_code
+            delay=getattr(response,"headers",{}).get("Retry-After","")
+            if delay.isdigit(): self.retry_after=int(delay)
+            raise _http_error(response.status_code, None)
         try:
-            return response.json()
+            payload=response.json()
+            if self.api_key in json.dumps(payload):
+                raise TrafficFetchError("INVALID_PAYLOAD","Unexpected credential echo rejected.")
+            return payload
         except ValueError as exc:
             raise TrafficFetchError("INVALID_JSON",
-                                    f"Response is not valid JSON: {exc}") from exc
+                                    "Response is not valid JSON.") from None
 
 
 class SimulatedTrafficSource:
@@ -403,20 +412,24 @@ def mark_duplicate_segments(segments: dict[str, dict[str, Any]],
     Two configured points can fall on one long provider segment; their readings
     are then one measurement, not two independent pieces of evidence.
     """
-    seen: dict[tuple, str] = {}
+    seen: dict[tuple | str, str] = {}
     for seg in segments.values():
         road = seg["returned_road"]
         if seg["status"] != SECTION_AVAILABLE or road is None:
             continue
         key = (tuple(road["first_point"].values()), tuple(road["last_point"].values()),
-               road["point_count"], seg["current_speed_kmph"], seg["free_flow_speed_kmph"])
-        if key in seen:
-            seg["duplicate_of"] = seen[key]
+               road["point_count"])
+        reference=seg.get("openlr")
+        if key in seen or (reference and reference in seen):
+            match=seen.get(key) or seen[reference]
+            seg["duplicate_of"] = match
             errors.append(_error("DUPLICATE_PROVIDER_SEGMENT",
-                                 f"Same provider road segment as {seen[key]}; reported once "
+                                 f"Same provider road segment as {match}; reported once "
                                  "in claims.", f"segments.{seg['id']}", severity="warning"))
         else:
             seen[key] = seg["id"]
+            if reference:
+                seen[reference]=seg["id"]
 
 
 def parse_segment(segment: dict[str, Any], payload: Any, config: dict[str, Any],
@@ -448,6 +461,8 @@ def parse_segment(segment: dict[str, Any], payload: Any, config: dict[str, Any],
         return fail("MISSING_VALUE", f"{', '.join(missing)} missing or invalid; "
                                      "congestion cannot be assessed.")
 
+    ref=data.get("openlr",data.get("openLr"))
+    out["openlr"]=ref if isinstance(ref,str) and len(ref)<=2048 else None
     out["status"] = SECTION_AVAILABLE
     out["current_speed_kmph"] = current
     out["free_flow_speed_kmph"] = free
@@ -457,12 +472,15 @@ def parse_segment(segment: dict[str, Any], payload: Any, config: dict[str, Any],
 
     cur_tt = _as_number(data.get("currentTravelTime"))
     free_tt = _as_number(data.get("freeFlowTravelTime"))
+    if cur_tt is not None and cur_tt<0: cur_tt=None
+    if free_tt is not None and free_tt<0: free_tt=None
     out["current_travel_time_s"] = cur_tt
     out["free_flow_travel_time_s"] = free_tt
     if cur_tt is not None and free_tt is not None:
         out["delay_s"] = max(cur_tt - free_tt, 0.0)
 
-    points = _parse_points((data.get("coordinates") or {}).get("coordinate"))
+    coords=data.get("coordinates")
+    points = _parse_points(coords.get("coordinate")) if isinstance(coords,dict) else []
     if points:
         match = distance_to_polyline_m(segment["latitude"], segment["longitude"], points)
         out["returned_road"] = {
@@ -661,7 +679,7 @@ class TrafficAgent:
             except TrafficFetchError as exc:
                 errors.append(_error(exc.code, exc.message, f"segments.{seg['id']}"))
                 segments[seg["id"]] = unavailable_segment(seg, exc.message)
-                if exc.code == "MISSING_API_KEY" or exc.http_status in STOP_ON_HTTP_STATUS:
+                if exc.code in ("MISSING_API_KEY","NETWORK_ERROR","NETWORK_TIMEOUT") or exc.http_status in STOP_ON_HTTP_STATUS:
                     stop = exc
                 continue
             self.raw_responses[seg["id"]] = payload
@@ -741,7 +759,8 @@ def make_source(mode: str, config: dict[str, Any], scenario: str | None = None,
             path = SIMULATED_DIR / f"{scenario}.json"
         return SimulatedTrafficSource(path)
     provider = config.get("provider") or {}
-    key = os.environ.get(provider.get("api_key_env", "TOMTOM_API_KEY"), "").strip() or None
+    from src.tomtom import credential
+    key = credential() if provider.get("api_key_env","TOMTOM_API_KEY")=="TOMTOM_API_KEY" else os.environ.get(provider["api_key_env"])
     return LiveTrafficSource(key, zoom=provider.get("zoom", 10), session=session)
 
 

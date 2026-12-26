@@ -68,3 +68,14 @@ it.each([
 it("rejects simulated reports in a real dashboard", () => {
   expect(parseDashboard({...real, llm: review}).ok).toBe(false);
 });
+
+it("shows cooldown, cache provenance and expiry without reusing expired claims",()=>{
+  const until="2099-01-01T00:00:00Z"
+  const paused=shown({...review,status:"PARTIAL",next_retry_at:until})
+  expect(paused).toContain("Rate limited")
+  expect(paused).toContain("Next eligible retry")
+  expect(shown({...review,cached:true,expires_at:until})).toContain("Using cached report")
+  const stale=shown({...review,cached:true,expires_at:"2000-01-01T00:00:00Z"})
+  expect(stale).toContain("expired")
+  expect(stale).not.toContain("Review completed")
+})

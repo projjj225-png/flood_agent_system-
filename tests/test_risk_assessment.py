@@ -169,7 +169,7 @@ def test_every_risk_scenario_file_exists():
 
 def test_low_needs_every_required_input(tmp_path):
     risk = scenario(tmp_path, "low-rain-valid-river")["risk_assessment"]
-    assert rules(risk) == ["R3_RIVER_BELOW_WARNING", "R6_RIVER_STEADY_OR_FALLING",
+    assert rules(risk) == ["R3_RIVER_BELOW_WARNING", "R6_RIVER_BELOW_RISE_RATE",
                            "R8_OBSERVED_RAINFALL_24H", "R9_FORECAST_RAINFALL"]
     assert codes(risk["recommended_monitoring_actions"]) == {"CONTINUE_ROUTINE_MONITORING"}
     # The test thresholds are reported as not official.
@@ -208,7 +208,7 @@ def test_rising_river_with_heavy_rain_is_escalated(tmp_path):
 @pytest.mark.parametrize("levels,rule,level", [
     ([2.0, 2.15, 2.30, 2.45], "R5_RIVER_RISING", MODERATE),        # 0.15 m/h
     ([1.5, 1.85, 2.20, 2.55], "R4_RIVER_RAPID_RISE", HIGH),        # 0.35 m/h
-    ([2.0, 2.02, 2.04, 2.06], "R6_RIVER_STEADY_OR_FALLING", LOW),   # 0.02 m/h
+    ([2.0, 2.02, 2.04, 2.06], "R6_RIVER_BELOW_RISE_RATE", LOW),   # 0.02 m/h
 ])
 def test_rising_trend_rules(tmp_path, levels, rule, level):
     risk = assess_flood_risk(simulated_evidence(tmp_path, levels), weather_result(0.1, 0.1),
@@ -316,9 +316,9 @@ def test_resolved_conflict_allows_assessment(tmp_path):
     assert risk["requires_human_review"] is True
 
 
-def test_conflict_in_normal_state_cannot_be_cleared(tmp_path):
+def test_conflict_in_normal_state_is_rechecked(tmp_path):
     risk = scenario(tmp_path, "conflicting-evidence", state="NORMAL")["risk_assessment"]
-    assert risk["supporting_evidence"]["river"]["reverification_outcome"] == "NOT_AUTHORIZED"
+    assert risk["supporting_evidence"]["river"]["reverification_outcome"] == "CONFLICT_PERSISTS"
     assert risk["risk_level"] == INDETERMINATE
 
 

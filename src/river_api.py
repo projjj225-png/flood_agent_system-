@@ -1,8 +1,9 @@
-"""Read-only local HTTP API for river evidence (standard library only).
+"""Local HTTP API for river evidence (standard library only).
 
     python -m src.river_api --port 8765
 
-Endpoints return JSON. POST supports isolated demo runs and authenticated loopback manual gauge batches.
+Loopback /exercise supports GET snapshots and POST controls. /exercise.csv exports the active session.
+Other POST routes support isolated demos and authenticated manual gauge batches.
     /health                         -> {"status": "ok", "schema_version": ...}
     /river/evidence?mode=auto       -> full evidence dict (see src.river_service)
     /river/evidence?mode=historical&as_of=2025-12-30T06:00:00%2B05:30
@@ -73,6 +74,7 @@ ENDPOINTS = [
     "GET /health",
     "GET /river/evidence?mode=auto|live|historical|simulated[&as_of=ISO]",
     "GET /river/summary?mode=...",
+    "GET /monitor", "GET /exercise", "GET /hybrid", "GET /hybrid.csv",
     "GET /dashboard?mode=real",
     "GET /dashboard?mode=simulated&scenario=NAME&state=NORMAL|ALERT|EMERGENCY|RECOVERY",
     "GET /dashboard?mode=simulated_live&scenario=stable|slowly-rising|rapidly-rising|falling"
@@ -110,6 +112,39 @@ def make_handler(provider: EvidenceProvider,
         def do_GET(self) -> None:  # noqa: N802 (http.server API)
             parts = urlsplit(self.path)
             query = {k: v[-1] for k, v in parse_qs(parts.query).items()}
+            if hasattr(dashboard,"exercise"):
+                if parts.path in ("/research","/research.csv"):
+                    from src.research_trials import export
+                    report=dashboard.continuous.experiments.report
+                    if parts.path=="/research": return self._send(200,report)
+                    if not report.get("rows"): return self._send(409,{"error":"Run trials first"})
+                    data=export(report).encode("utf-8-sig")
+                    self.send_response(200)
+                    self.send_header("Content-Type","text/csv; charset=utf-8")
+                    self.send_header("Content-Disposition","attachment; filename=research.csv")
+                    self.send_header("Content-Length",str(len(data)))
+                    self.end_headers()
+                    return self.wfile.write(data)
+                if parts.path == "/monitor":
+                    return self._send(200,dashboard.continuous.monitor.doc)
+                if parts.path in ("/exercise","/hybrid"):
+                    return self._send(200,dashboard.continuous.snapshot(parts.path[1:]))
+                if parts.path == "/hybrid.csv":
+                    data = dashboard.hybrid.export()
+                    self.send_response(200)
+                    self.send_header("Content-Type","text/csv; charset=utf-8")
+                    self.send_header("Content-Disposition","attachment; filename=hybrid-research.csv")
+                    self.send_header("Content-Length",str(len(data)))
+                    self.end_headers()
+                    return self.wfile.write(data)
+                if parts.path == "/exercise.csv":
+                    data = dashboard.exercise.export()
+                    self.send_response(200)
+                    self.send_header("Content-Type","text/csv; charset=utf-8")
+                    self.send_header("Content-Disposition","attachment; filename=simulation-audit.csv")
+                    self.send_header("Content-Length",str(len(data)))
+                    self.end_headers()
+                    return self.wfile.write(data)
             if parts.path == "/health":
                 return self._send(200, {"status": "ok", "schema_version": SCHEMA_VERSION})
             if parts.path == "/":
@@ -162,6 +197,11 @@ def make_handler(provider: EvidenceProvider,
                 return self._send(400, {"error": f"unknown query parameter(s): "
                                                  f"{', '.join(unknown)}"})
             try:
+                if hasattr(dashboard,"continuous"):
+                    if path=="/dashboard" and query.get("mode","real")=="real" and not (query.get("scenario") or query.get("state")):
+                        return self._send(200,dashboard.continuous.snapshot("real"))
+                    if path=="/dashboard/weather-level":
+                        return self._send(200,dashboard.continuous.estimate or {"status":"UNAVAILABLE"})
                 if path == "/dashboard/scenarios":
                     return self._send(200, dashboard.scenarios())
                 if path == "/dashboard/simulated-demo/scenarios":
@@ -217,7 +257,8 @@ def make_handler(provider: EvidenceProvider,
                         or not secrets.compare_digest(auth.encode(),("Bearer "+token).encode())):
                     self._discard_body()
                     return self._send(403, {"error":"Local gauge authentication required"})
-            if (not manual and parts.path != "/dashboard/simulated-demo/run") or dashboard is None:
+            exercise = parts.path in ("/exercise","/hybrid","/review","/research") and hasattr(dashboard,"exercise") and self.client_address[0] in ("127.0.0.1","::1")
+            if (not manual and not exercise and parts.path != "/dashboard/simulated-demo/run") or dashboard is None:
                 self._discard_body()
                 return self._send(405, {"error": "read-only API"})
 
@@ -244,6 +285,41 @@ def make_handler(provider: EvidenceProvider,
                 return self._send(400, {"error": "Request body must be valid UTF-8 JSON."})
             if parts.query:
                 return self._send(400, {"error": "Query parameters are not accepted."})
+            if exercise:
+                try:
+                    if not isinstance(body,dict): raise ValueError("JSON object required")
+                    if parts.path=="/research":
+                        dashboard.continuous.experiments.start(dashboard._analysis_eval)
+                        return self._send(202,{"status":"Running"})
+                    if parts.path=="/review":
+                        from src.research_control import review
+                        jobs=dashboard.continuous
+                        if not isinstance(body.get("id"),str): raise ValueError("Request ID required")
+                        if body.get("developer") is True:
+                            session=dashboard.exercise
+                            with session.lock:
+                                item=review(session.db,session.x["id"],body["id"],body.get("status"))
+                                for r in session.doc["control"]["reviews"]:
+                                    if r["id"]==item["id"]: r.update(item)
+                                session.save()
+                        else:
+                            with jobs.guard:
+                                scope=jobs.monitor.doc.get("operating_mode")
+                                if not scope: raise ValueError("Monitoring unavailable")
+                                item=review(jobs.db,scope,body["id"],body.get("status"))
+                                jobs.monitor.version=None
+                        return self._send(200,item)
+                    if parts.path=="/hybrid" and (not isinstance(body,dict) or body.get("action") not in ("Approve","Reject")):
+                        return self._send(400,{"error":"Use developer testing for scenario inputs."})
+                    if parts.path=="/hybrid" and dashboard.continuous.monitor.doc.get("permissions",{}).get("Emergency action approval")!="ESCALATE":
+                        return self._send(409,{"error":"Emergency approval gates not satisfied"})
+                    if parts.path=="/hybrid" and (not dashboard.continuous.monitor.doc.get("eligible")
+                            or not dashboard.continuous.monitor.doc.get("hybrid") or not dashboard.continuous.weather_input()):
+                        return self._send(409,{"error":"Research evidence no longer eligible."})
+                    session = dashboard.hybrid if parts.path=="/hybrid" else dashboard.exercise
+                    return self._send(200,session.control(body))
+                except ValueError as exc:
+                    return self._send(400,{"error":str(exc)})
             if manual:
                 from src.manual_gauge import evaluate_batch
                 try:
@@ -290,6 +366,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-dashboard", action="store_true",
                         help="Serve only the original /health and /river routes.")
     args = parser.parse_args(argv)
+    from src.llm_env import load_llm_key
+    load_llm_key()
     if args.llm:
         os.environ["FLOOD_LLM_ENABLED"] = "1"
     try:
@@ -304,6 +382,10 @@ def main(argv: list[str] | None = None) -> int:
                                      cache_seconds=args.cache_seconds)
     server = create_server(service, args.host, args.port, args.cache_seconds,
                            dashboard=dashboard)
+    if dashboard and args.host in ("127.0.0.1","localhost"):
+        from src.continuous import Continuous
+        dashboard.live_archive = service.resolve_path("outputs/live/dashboard.jsonl")
+        Continuous(dashboard).start()
     print(f"River evidence API on http://{args.host}:{server.server_address[1]} "
           "(Ctrl+C to stop)")
     try:

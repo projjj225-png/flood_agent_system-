@@ -386,6 +386,7 @@ def run_river_workflow(
     include_evidence: bool = False,
     traffic: dict[str, Any] | None = None,
     llm_orchestrator: Any = None,
+    simulation_history: dict | None = None,
 ) -> dict[str, Any]:
     """Run the full river workflow once. Never raises for evidence problems.
 
@@ -660,6 +661,10 @@ def run_river_workflow(
     result["state_decision_id"] = state_result["state_decision_id"]
 
     from src.trust_score import compute_trust_score
+    if mode == MODE_SIMULATED and isinstance(weather,dict) and weather.get("exercise_offline"):
+        result["sensor_offline"] = True
+    if simulation_history:
+        result["validation_history"] = simulation_history
     result["trust"] = compute_trust_score(result, now=decided_at)
     if not audit_log.log(run_id, "trust_score_computed", trust=result["trust"]):
         audit_log.write_errors.append("TRUST_AUDIT_WRITE_FAILED")
@@ -838,6 +843,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.llm:
         import os
+        from src.llm_env import load_llm_key
+        load_llm_key()
         os.environ["FLOOD_LLM_ENABLED"] = "1"
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")

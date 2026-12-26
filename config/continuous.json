@@ -1,0 +1,21 @@
+{
+  "weather_seconds": 900,
+  "gauge_seconds": 3600,
+  "sensor_seconds": 300,
+  "sensor_model": {
+    "velocity_sd_m_per_hour": 0.0105,
+    "velocity_memory_hours": 1.5,
+    "sensor_sd_m": 0.0012,
+    "sensor_memory_hours": 0.35,
+    "max_rise_m_per_hour": 0.12,
+    "max_fall_m_per_hour": 0.10,
+    "rise_hours": 4,
+    "recession_hours": 15
+  },
+  "forecast_seconds": 3600,
+  "retry_seconds": 60,
+  "weather_expiry_seconds": 1800,
+  "release_m_per_hour": 0.32,
+  "rain_override_mm_per_hour": 12.0,
+  "min_agent_score": 60
+}

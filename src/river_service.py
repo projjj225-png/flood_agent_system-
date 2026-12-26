@@ -276,7 +276,8 @@ class RiverEvidenceService:
         live_cfg = self.config.get("live") or {}
 
         if mode in (MODE_LIVE, MODE_AUTO):
-            live_fetch, evidence, primary_path = self._try_live(run_id, live_cfg)
+            cached = getattr(self,"cached_live",None)
+            live_fetch, evidence, primary_path = cached() if cached else self._try_live(run_id, live_cfg)
             if evidence is None or (mode == MODE_AUTO and live_fetch.get("verification_status")
                                     != SOURCE_VERIFIED):
                 reason = live_fetch.get("error") or (
@@ -404,6 +405,24 @@ class RiverEvidenceService:
             tolerance_m=cfg.get("tolerance_m", 0.005),
             latest_observed_at=evidence["observed_at"],
             quality_window_hours=self.config.get("quality_window_hours", 24.0))
+        # Only explicitly attested, matching instruments may corroborate the
+        # latest observation. Ordinary comparison CSVs remain unverified.
+        if label != LABEL_SIMULATED and cfg.get("instruments"):
+            latest=parse_timestamp(evidence.get("observed_at"))
+            for spec in cfg["instruments"]:
+                if spec.get("path") not in paths or not spec.get("independent") or not spec.get("instrument_id"):
+                    continue
+                path=self._path(spec["path"])
+                if path.as_posix() not in block["compared_with"] or spec.get("station_id")!=evidence["station_id"]:
+                    continue
+                if spec.get("unit")!="m" or spec.get("datum")!=self.station.get("data_datum"):
+                    continue
+                matches=[r for r in load_observations(path)["observations"] if r["station_id"]==spec["station_id"]
+                         and r["observed_at"]==latest]
+                if len(matches)==1:
+                    block.setdefault("attested",{})[path.as_posix()]=dict(
+                        source=spec["instrument_id"],unit=spec["unit"],reference=spec["datum"],
+                        station=spec["station_id"],time=evidence["observed_at"],value=matches[0]["river_level_m"],independent=True)
         if block["conflicts"]:
             evidence["warnings"].append(_error(
                 "CONFLICTING_SOURCES",

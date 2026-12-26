@@ -182,9 +182,10 @@ describe("no real-world actions", () => {
     const html = renderToStaticMarkup(<App />) + render(realStale) + render(simulated) + render(simulatedLive);
     const buttons = [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => text(m[1]).trim());
     expect(buttons).toHaveLength(2);
+    expect(html).not.toContain("Operating mode"); expect(html).toContain("Developer testing");
     expect([...html.matchAll(/<button[^>]*aria-label="([^"]+)"/g)].map(m=>m[1])).toEqual(["Menu","Refresh data"]);
     const links=[...html.matchAll(/<a [^>]*href="([^"]+)"/g)].map(m=>m[1]);
-    expect(links).toEqual(["#overview","#agent-monitoring","#river-forecasting","#evidence-and-trust","#risk-assessment","#disaster-states","#capability-control","#historical-evaluation","#model-performance","#audit-logs"]);
+    expect(links).toEqual(["#overview","#agent-monitoring","#river-forecasting","#evidence-and-trust","#risk-assessment","#disaster-states","#capability-control","#historical-evaluation","#model-performance","#audit-logs","#developer-testing"]);
     expect(html).not.toMatch(/<form|method="post"|type="submit"|<a (?!href="#)/i);
     // No control is labelled as an action. (The page's own safety notice mentions
     // evacuation and dispatch as things it cannot do, so only labels are checked.)

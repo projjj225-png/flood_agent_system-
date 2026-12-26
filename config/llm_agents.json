@@ -14,6 +14,8 @@
   "max_response_bytes": 131072,
   "minimum_interval_seconds": 60,
   "cache_seconds": 300,
+  "requests_per_minute": 8,
+  "requests_per_day": 500,
   "models": {
     "weather": "openai/gpt-oss-20b",
     "river": "openai/gpt-oss-20b",

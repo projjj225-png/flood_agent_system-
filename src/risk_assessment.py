@@ -446,6 +446,9 @@ def assess_flood_risk(
     now = clock().astimezone(timezone.utc)
     mode = assessment_mode_for(river_evidence)
     river = _river_view(river_evidence, reverification)
+    if mode == "simulated" and isinstance(weather, dict) and weather.get("exercise_offline") is True:
+        river["usable_for_hazard"] = False
+        river["blocking_reasons"].append("SENSOR_OFFLINE")
     reference = river["reference_time"] or now
     wx = _weather_view(weather, reference, mode, cfg)
     river_cfg, rain_cfg = cfg["river"], cfg["rainfall"]
@@ -562,7 +565,7 @@ def assess_flood_risk(
                    "not yet confirmed; a renewed rise remains possible.",
                    rate_m_per_hour=rate, baseline_level_m=river["baseline_level_m"])
         else:
-            factor("R6_RIVER_STEADY_OR_FALLING", "river_trend", LOW, "river",
+            factor("R6_RIVER_BELOW_RISE_RATE", "river_trend", LOW, "river",
                    f"River trend {river['direction']} at {rate} m/h (below the prototype "
                    f"rise rate {river_cfg['rise_m_per_hour']} m/h).", rate_m_per_hour=rate)
         river_level = _max_level([f["hazard_level"] for f in factors if f["source"] == "river"])
@@ -615,7 +618,14 @@ def assess_flood_risk(
         rain_level = _max_level([f["hazard_level"] for f in factors if f["source"] == "weather"])
 
     # ---- combination ------------------------------------------------------
-    hazard = _max_level([river_level, rain_level])
+    release_level = None
+    if mode == "simulated" and wx["is_simulated"] and river["usable_for_hazard"]:
+        release = weather.get("exercise_release_m_per_hour") if isinstance(weather, dict) else None
+        if isinstance(release, (float, int)) and release > 0:
+            release_level = HIGH if release >= river_cfg["rapid_rise_m_per_hour"] else MODERATE
+            factor("R_RELEASE", "upstream_release", release_level, "river",
+                   f"Simulated upstream release forcing {release:g} m/h compared with rapid rise criterion.")
+    hazard = _max_level([river_level, rain_level, release_level])
     if rising_notably and rain_level in (MODERATE, HIGH):
         cap = CRITICAL if threshold_level in (HIGH, CRITICAL) else HIGH
         escalated = HAZARD_LEVELS[min(HAZARD_LEVELS.index(hazard) + 1, HAZARD_LEVELS.index(cap))]
@@ -646,7 +656,11 @@ def assess_flood_risk(
         if not present[item]:
             low_blockers.append(item)
 
-    if not river["usable_for_hazard"]:
+    if mode == "simulated" and isinstance(weather,dict) and weather.get("exercise_missing_weather"):
+        risk_level = INDETERMINATE
+        factor("HYBRID_WEATHER_MISSING","determinacy",None,"combined",
+               "The hybrid sensor depends on current weather. Rainfall inputs are missing or expired.")
+    elif not river["usable_for_hazard"]:
         risk_level = INDETERMINATE
         trace.append("R13: river evidence unusable -> INDETERMINATE"
                      + (f" (weather alone indicates at least {rain_level})." if rain_level

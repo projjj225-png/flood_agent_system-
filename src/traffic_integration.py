@@ -39,8 +39,8 @@ def scenario_traffic(scenario: str, at: datetime) -> dict:
 
 def live_traffic() -> dict:
     try:
-        config = load_config()
-        return TrafficAgent(make_source("live", config), config).run()
+        from src.tomtom import cached_feed
+        return cached_feed()
     except Exception:
         # Never copy exception text that might contain provider credentials.
         return {"status": "DATA_UNAVAILABLE", "mode": "live", "is_simulated": False,
@@ -66,7 +66,7 @@ def _assess_traffic(report: Any, scope: str, now: datetime) -> dict:
                  or report.get("source_type") == SOURCE_TYPE_SIMULATED)
     view["is_simulated"] = simulated
     canonical = {k: report.get(k) for k in ("mode", "is_simulated", "source_type",
-                                           "retrieved_at", "segments")}
+                                           "retrieved_at", "segments", "incidents")}
     view["evidence_id"] = "traffic-" + hashlib.sha256(json.dumps(
         canonical, sort_keys=True, default=str).encode()).hexdigest()[:24]
     expected = ("simulated", True, SOURCE_TYPE_SIMULATED) if simulated else (
@@ -92,6 +92,11 @@ def _assess_traffic(report: Any, scope: str, now: datetime) -> dict:
         view["reasons"] += ["TRAFFIC_UNAVAILABLE"] + provider_codes
     if view["reasons"]:
         return view
+    if report.get("provider_feed"):
+        if report.get("incidents",{}).get("status")!="OK":
+            view["reasons"].append("INCIDENTS_UNAVAILABLE")
+        if any(s.get("incident_hold") for s in report.get("segments",{}).values()):
+            view["reasons"].append("NEARBY_INCIDENT_REQUIRES_REVIEW")
     segments = {}
     supplied = report.get("segments") if isinstance(report.get("segments"), dict) else {}
     for spec in config["segments"]:
@@ -108,6 +113,11 @@ def _assess_traffic(report: Any, scope: str, now: datetime) -> dict:
                  and _number(distance) and 0 <= distance <= config["max_match_distance_m"]
                  and not seg.get("duplicate_of") and isinstance(seg.get("road_closure"), bool)
                  and _number(speed) and speed >= 0 and _number(free) and free > 0)
+        if report.get("provider_feed"):
+            valid = valid and seg.get("usable_flow") is True
+            if not seg.get("road_closure") and (report.get("incidents",{}).get("status")!="OK"
+                    or seg.get("incident_hold")):
+                valid=False
         if valid:
             seg["condition"] = "CLOSED" if seg["road_closure"] else classify_speed_ratio(
                 speed / free, config["congestion_thresholds"])
@@ -121,6 +131,13 @@ def _assess_traffic(report: Any, scope: str, now: datetime) -> dict:
             view["usable_routes"].append(route["id"])
         if condition == "BLOCKED":
             view["blocked_routes"].append(route["id"])
+    if report.get("provider_feed"):
+        coverage={}
+        for route in config["routes"]:
+            verified=[segments[i]["confidence"] for i in route["segments"] if not segments[i]["low_confidence"]]
+            coverage[route["id"]]=dict(verified=len(verified),total=len(route["segments"]),
+                min_confidence=min(verified) if len(verified)==len(route["segments"]) else None)
+        view["coverage"]=coverage
     view["all_routes_usable"] = bool(view["routes"]) and len(view["usable_routes"]) == len(view["routes"])
     view["status"] = ("ROUTES_USABLE" if view["all_routes_usable"] else
                       "ROUTE_BLOCKED" if view["blocked_routes"] else "ROUTES_UNCERTAIN")
@@ -137,3 +154,41 @@ def assess_traffic(report: Any, scope: str, now: datetime) -> dict:
                 "retrieved_at": None, "age_hours": None, "max_age_hours": None,
                 "routes": {}, "usable_routes": [], "blocked_routes": [],
                 "all_routes_usable": False, "reasons": ["TRAFFIC_MALFORMED"], "evidence_id": None}
+
+
+def publish_traffic(doc,report,now):
+    """Attach the latest traffic-only assessment without rerunning the river workflow."""
+    from collections import Counter
+    from src.evidence_layer import append_traffic
+    from src.trust_score import _agent, combine_scores
+    view=assess_traffic(report,"real",now)
+    layer=doc["evidence_layer"]
+    records=[r for r in layer["records"] if r.get("kind")!="TRAFFIC_ROUTES"]
+    claims=[c for c in layer["claims"] if c.get("claim_id")!="C7_EVACUATION_ROUTES_USABLE"]
+    append_traffic(view,records,claims)
+    current=records[-1]
+    current["incident_status"]=report.get("incidents",{}).get("status","Unavailable")
+    current["usable_flow"]=report.get("summary",{}).get("usable_flow",0)
+    layer.update(records=records,claims=claims)
+    layer["summary"]=dict(records_by_class=dict(Counter(r["evidence_class"] for r in records)),
+        claims_by_status=dict(Counter(c["status"] for c in claims)),
+        invalid_records=[r["evidence_id"] for r in records if r["validation"]["status"]=="INVALID"])
+    trust=doc["trust"]
+    cfg=trust["configuration"]
+    agents=trust["agents"]
+    score=_agent("traffic",current,{"traffic_assessment":view},"real",now,cfg)
+    score["weight"]=cfg["agent_weights"]["traffic"]
+    score["contribution"]=round(score["score"]*score["weight"],4)
+    agents["traffic"]=score
+    trust.update(combine_scores(agents,layer,trust["scope"],now,cfg))
+    if trust.get("previous") is not None:
+        trust["change"]=round(trust["score"]-trust["previous"],2)
+    doc["monitoring"]["traffic"]=dict(status=view["status"],source=view["source"],is_simulated=False,
+        retrieved_at=view["retrieved_at"],reasons=view["reasons"],assessment=view,
+        summary={**report.get("summary",{}),"routes":view["routes"]})
+    doc["tomtom"]={k:report.get(k) for k in ("provider_status","retrieved_at","reserved_24h","budget_24h")}
+    doc["tomtom"].update(coverage=view.get("coverage",{}),segments=list(report.get("segments",{}).values()),
+        incidents=report.get("incidents",{"status":"Unavailable","items":[]}),
+        status=view["status"],routes=view["routes"],reasons=view["reasons"],
+        usable=current["usable_flow"] if view["status"]!="UNAVAILABLE" else 0)
+    return view

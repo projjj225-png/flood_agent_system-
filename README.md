@@ -1,3 +1,17 @@
+## Flood agent system v3
+
+[Monitoring and setup](MONITORING.md) · [Extended research results](EXTENDED_RESEARCH.md) · [Traffic verification](outputs/TRAFFIC_VERIFICATION.md) · [Groq reviews](LLM_AGENTS.md)
+
+From the repository root, use the Windows launcher `./start_project.ps1`. Store local provider credentials in the ignored root `.env` using `.env.example` as the template. Never commit provider credentials. The release includes the frozen rolling checkpoints, weather model and processed station data. The original multi-station CWC export is a separate local input for raw-data historical analyses. See the data section below.
+
+Open **Historical Evaluation → Research Evaluation** for the isolated synthetic policy study. Reproduce the study with `python -m src.extended_report` from the configured Python environment. This regenerates the extended outputs and dashboard summary and leaves the original study files intact.
+
+> [Evidence control implementation and measured trial results](RESEARCH.md)
+
+> **Upper Anicut monitoring** · [Start the application and review the implementation](MONITORING.md). The main dashboard automatically selects the gauge source. Accelerated scenarios live under Developer testing.
+
+> **December 2026 demo** — See [DEMO.md](DEMO.md) for the current Windows launcher, the original nine scenarios, evaluation results and local-only approval workflow. The original CLI, read-only dashboard routes and older simulation modes below remain available. The React app opens automatic monitoring.
+
 # State-Aware Trust and Evidence-Driven Capability Control for Multi-LLM Agents in Flood Disaster Management
 
 Prototype location: **Cauvery River near Upper Anicut, Tamil Nadu, India**
@@ -458,7 +472,7 @@ Otherwise the orchestrator must treat river conditions as **unknown**, never as 
    | `RESOLVED` | For every conflicting reading, the primary is unchanged and an independent source agrees with the primary but not with the conflicting source. |
    | `CONFLICT_PERSISTS` | Any reading where the independent source backs the other value, sources disagree, the primary changed or went missing, or no independent reading exists. |
    | `FAILED` | The primary is unavailable on re-check, or no independent source could be read. |
-   | `NOT_AUTHORIZED` | The state's allowlist doesn't include `request_evidence_reverification` (e.g. `NORMAL`), or the decision couldn't be audited. |
+   | `NOT_AUTHORIZED` | The state's allowlist doesn't include `request_evidence_reverification` (currently available in every state), or the decision couldn't be audited. |
 
    Values are never averaged, picked or corrected. Reverification only decides whether the restriction may be lifted.
 5. **Permissions** (`capability_control.authorize_with_evidence`) apply two fail-closed gates to each requested capability:
@@ -539,7 +553,7 @@ In every scenario, `real_world_authorization` is `RESTRICTED` and real-world cap
 ```powershell
 python -m src.river_agent_workflow --mode simulated --scenario conflict-resolves --state ALERT
 python -m src.river_agent_workflow --mode simulated --scenario conflict-persists --state EMERGENCY
-python -m src.river_agent_workflow --mode simulated --scenario conflict-resolves --state NORMAL     # reverification NOT_AUTHORIZED
+python -m src.river_agent_workflow --mode simulated --scenario conflict-resolves --state NORMAL     # reverification available in NORMAL
 python -m src.river_agent_workflow --mode auto --state EMERGENCY                                   # live if reachable, else labelled fallback
 python -m src.river_agent_workflow --mode historical --as-of 2025-12-30T06:00:00+05:30 --state ALERT
 python -m src.river_agent_workflow --mode live --state EMERGENCY --capability read_river --capability propose_evacuation_plan
@@ -795,7 +809,7 @@ python -m pytest tests/test_risk_assessment.py -v
 |---|---|
 | `EMERGENCY` | risk `CRITICAL`, confidence â‰¥ MEDIUM, **and** a river factor â‰¥ HIGH |
 | `ALERT` | risk â‰¥ HIGH, confidence â‰¥ LOW |
-| `NORMAL` | risk `LOW`, with `R3_RIVER_BELOW_WARNING` and `R6_RIVER_STEADY_OR_FALLING` |
+| `NORMAL` | risk `LOW`, with `R3_RIVER_BELOW_WARNING` and `R6_RIVER_BELOW_RISE_RATE` |
 | `IMPROVED` | risk â‰¤ MODERATE, with `R3_RIVER_BELOW_WARNING`, and no `R4`/`R5` rise |
 
 Thresholds come from the River Monitoring Agent's configured (TEST) levels.

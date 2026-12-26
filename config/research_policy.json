@@ -1,0 +1,8 @@
+{
+  "description": "Prototype local research thresholds, no external action authority",
+  "trust": {"monitor":0, "forecast":60, "hydro":60, "advisory":70, "routes":70, "proposal":80},
+  "weather_jump_mm": 50,
+  "temperature_jump_c": 12,
+  "temperature_range_c": [-10,55],
+  "precipitation_limit_mm": 250
+}

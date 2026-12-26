@@ -7,7 +7,7 @@ import type {
   SimulatedDemoScenarioList,
 } from "./types";
 
-export const POLL_SECONDS = 60;
+export const POLL_SECONDS = 5;
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -35,6 +35,12 @@ function validLLM(v: unknown, simulated: boolean, decision: unknown): boolean {
       || v.affects_risk_assessment !== false || v.affects_disaster_state !== false
       || !isRecord(v.reports) || !Array.isArray(v.disagreements)
       || !["DISABLED", "NOT_CONFIGURED", "BLOCKED", "BUSY", "RATE_LIMITED", "AUDIT_FAILED", "UNAVAILABLE", "COMPLETED", "PARTIAL"].includes(String(v.status))) return false;
+  if(v.previous_review!==undefined){
+    const prev=v.previous_review
+    if(!isRecord(prev)||prev.previous_review!==undefined||prev.cached!==true||
+       typeof prev.decision_id!=="string"||typeof prev.expires_at!=="string"||
+       !validLLM(prev,simulated,prev.decision_id))return false
+  }
   const complete = ["COMPLETED", "PARTIAL"].includes(String(v.status));
   const roles = ["weather", "river", "traffic", "reviewer", "coordinator"];
   if (complete ? Object.keys(v.reports).length !== roles.length || !roles.every(role => Object.prototype.hasOwnProperty.call(v.reports, role))
@@ -227,6 +233,18 @@ export const fetchHealth = async (signal: AbortSignal): Promise<boolean> => {
   const response = await fetch("/api/health", { signal });
   return response.ok;
 };
+
+export const fetchMonitor = (signal:AbortSignal) => request("/monitor",signal,{},parseDashboard);
+
+export const fetchExercise = (signal: AbortSignal, mode:"exercise"|"hybrid"="exercise") => request("/"+mode,signal,{},value=>{
+  if(isRecord(value)&&typeof value.error==="string") return {ok:false as const,error:value.error};
+  if(isRecord(value)&&Boolean(value.hybrid)!==(mode==="hybrid")) return {ok:false as const,error:"Unexpected research mode"};
+  if (!isRecord(value) || value.mode!=="simulated" || !isRecord(value.exercise))
+    return {ok:false as const,error:"Exercise unavailable. Check the local server."};
+  const review=value.exercise.review
+  if(review!==undefined && (!isRecord(review)||typeof review.reviewed_decision!=="string"||!validLLM(review,true,review.reviewed_decision))) return {ok:false as const,error:"Invalid exercise review"}
+  return parseDashboard(value)
+});
 
 export const fetchDashboard = (
   mode: Mode,

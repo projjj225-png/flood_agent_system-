@@ -67,6 +67,13 @@ def build_snapshot(result):
     add("river.freshness", "River evidence freshness", enum(result.get("evidence_freshness"), ("FRESH", "STALE", "UNAVAILABLE")), "RIVER_LEVEL")
     add("river.quality", "River evidence quality", enum(result.get("evidence_quality"), ("ACCEPTABLE", "SUSPECT", "UNAVAILABLE")), "RIVER_LEVEL")
     add("river.trend", "River trend", enum(obj(river.get("value")).get("trend_direction"), ("RISING", "FALLING", "STABLE", "STEADY")), "RIVER_LEVEL")
+    forecast=obj(result.get("advisory_forecast"))
+    for row in forecast.get("rows",[]):
+        h=row.get("hours")
+        if h in (1,3,6,12,24):
+            add(f"river.forecast_{h}h",f"Advisory +{h}h level (m), relative to forecast origin",numeric(row.get("level")))
+    if forecast:
+        add("river.forecast_origin","Forecast origin",forecast["origin"])
     count = result.get("conflicts_remaining")
     add("river.conflicts", "Unresolved river conflicts", count if type(count) is int and count >= 0 else None, "RIVER_LEVEL")
     weather = obj(by_kind.get("WEATHER_MODEL"))
@@ -121,9 +128,9 @@ def response_schema(packet):
         "snapshot_id": {"type": "string", "enum": [packet["snapshot_id"]]}, "abstain": {"type": "boolean"},
         "claims": {"type": "array", "minItems": 0, "maxItems": 12, "items": structure({
             "fact_id": {"type": "string", "enum": list(packet["facts"])},
-            "value": {"type": "string", "maxLength": 200}, "evidence_ids": refs})},
-        "advisories": {"type": "array", "minItems": 0, "maxItems": 4, "items": structure({
-            "code": {"type": "string", "enum": list(packet["advisories"])}, "evidence_ids": refs})}})
+            "value": {"type": "string", "enum": sorted({f["value"] for f in packet["facts"].values()})}, "evidence_ids": refs})},
+        "advisories": {"type": "array", "minItems": 0, "maxItems": 4 if packet["advisories"] else 0, "items": structure({
+            "code": {"type": "string", **({"enum": list(packet["advisories"])} if packet["advisories"] else {})}, "evidence_ids": refs})}})
 
 
 def verify_response(response, packet):

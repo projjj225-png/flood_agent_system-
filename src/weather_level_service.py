@@ -56,7 +56,10 @@ def model_run(now, report, local, upstream):
         r = metric["models"]["lstm"]["test"]["half_width_m"]
         if not math.isfinite(r) or r < 0:
             raise ValueError("Invalid prediction interval")
-        rows.append(_row(origin,h,v,y[0],interval=[v-r,v+r]))
+        row = _row(origin,h,v,y[0],interval=[v-r,v+r])
+        if h and abs(v-y[0]) <= r+report["horizons"][0]["models"]["lstm"]["test"]["half_width_m"]:
+            row["trend"] = "Direction uncertain"
+        rows.append(row)
     # Recompute earlier nowcasts with each hour's own past-only input sequence.
     recent = [_row(origin,i,float(v),y[0]) for i,v in enumerate(values[:-1,0],1-len(values))]
     return rows, recent

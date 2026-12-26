@@ -12,6 +12,66 @@ from src.llm_orchestrator import Orchestrator, load_config, validate_config
 from src.llm_provider import CompatibleClient, ProviderError, validate_endpoint
 from src.river_agent_workflow import run_risk_scenario
 from tests.test_river_service import make_service
+from src.llm_env import ENV_FILE, KEY_NAME, load_llm_key
+
+
+def test_root_dotenv_only_loads_credential(tmp_path, monkeypatch):
+    import os
+    from pathlib import Path
+    monkeypatch.chdir(tmp_path)
+    assert ENV_FILE == Path(__file__).resolve().parents[1] / ".env"
+    monkeypatch.setenv(KEY_NAME, "")
+    monkeypatch.delenv("FLOOD_LLM_BASE_URL", raising=False)
+    path = tmp_path / ".env"
+    assert not load_llm_key(path)
+    path.write_text("FLOOD_LLM_API_KEY=\n", encoding="utf-8")
+    assert not load_llm_key(path)
+    path.write_text('FLOOD_LLM_API_KEY="offline-fixture"\nFLOOD_LLM_BASE_URL=ignored\n', encoding="utf-8-sig")
+    assert load_llm_key(path)
+    assert os.environ[KEY_NAME] == "offline-fixture"
+    assert "FLOOD_LLM_BASE_URL" not in os.environ
+    monkeypatch.setenv(KEY_NAME, "process-fixture")
+    assert load_llm_key(path) and os.environ[KEY_NAME] == "process-fixture"
+
+
+def test_dotenv_five_role_transport(tmp_path, monkeypatch, workflow):
+    monkeypatch.setenv(KEY_NAME, "")
+    monkeypatch.setenv("FLOOD_LLM_ENABLED", "1")
+    monkeypatch.delenv("FLOOD_LLM_BASE_URL", raising=False)
+    path = tmp_path / ".env"
+    path.write_text("FLOOD_LLM_API_KEY=offline-fixture\n")
+    runner = Orchestrator(load_config())
+    assert runner.readiness()[0] == "NOT_CONFIGURED"
+    assert load_llm_key(path)
+    assert runner.readiness() is None
+    calls = {}
+
+    def post(url, **kwargs):
+        assert url == "https://api.groq.com/openai/v1/chat/completions"
+        assert kwargs["headers"]["Authorization"] == "Bearer offline-fixture"
+        body = kwargs["json"]
+        packet = json.loads(body["messages"][1]["content"])
+        calls[packet["role"]] = body["model"]
+        return Response(json.dumps(envelope(packet)).encode())
+
+    monkeypatch.setattr(requests, "post", post)
+    log = tmp_path / "review.jsonl"
+    result = runner.run(workflow, AuditLog(log))
+    assert result["status"] == "COMPLETED"
+    assert calls == runner.config["models"] and set(calls) == set(ROLES)
+    assert "offline-fixture" not in json.dumps(result) + log.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("code,message", [
+    ("AUTH_FAILED","authentication"), ("RATE_LIMITED","rate limit"),
+    ("PROVIDER_UNAVAILABLE","connection"), ("PROVIDER_TIMEOUT","timed out")])
+def test_review_failure_diagnostics(cfg, workflow, tmp_path, code, message):
+    class Failed:
+        def generate(self, *args):
+            raise ProviderError(code)
+    result = Orchestrator(cfg, Failed()).run(workflow, AuditLog(tmp_path / "failed.jsonl"))
+    assert message in result["reason"]
+    assert result["authorizes_actions"] is False
 
 
 def grounded(packet):
@@ -134,15 +194,25 @@ def test_five_roles_two_models_and_audit(cfg, workflow, tmp_path):
     assert sum(e["event"] == "llm_agent_report_verified" for e in events) == 5
 
 
-def test_analysts_run_concurrently(cfg, workflow, tmp_path):
-    barrier = threading.Barrier(3)
-    class ConcurrentClient(FakeClient):
+def test_analysts_stop_on_first_429_and_recover(cfg, workflow, tmp_path):
+    clock=[0]
+    class Throttled(FakeClient):
         def generate(self, role, model, packet):
-            if role in ROLES[:3]:
-                barrier.wait(timeout=5)
+            if role=="river" and clock[0]==0:
+                raise ProviderError("RATE_LIMITED",429,retry_after_seconds=90)
             return super().generate(role, model, packet)
-    result = Orchestrator(cfg, ConcurrentClient()).run(workflow, AuditLog(tmp_path / "parallel.jsonl"))
-    assert result["status"] == "COMPLETED"
+    client=Throttled()
+    runner=Orchestrator(cfg,client,lambda:clock[0])
+    audit=AuditLog(tmp_path / "cooldown.jsonl")
+    first=runner.run(workflow,audit)
+    assert [c[0] for c in client.calls]==["weather"]
+    assert first["retry_after_seconds"]>=90 and first["next_retry_at"]
+    clock[0]=89
+    assert runner.run(workflow,audit)["status"]=="RATE_LIMITED"
+    clock[0]=first["retry_after_seconds"]+1
+    recovered=runner.run(workflow,audit)
+    assert recovered["status"]=="COMPLETED" and recovered["reports"]["weather"]["cached"]
+    assert len(client.calls)==5
 
 
 def test_failed_reviewer_blocks_coordinator(cfg, workflow, tmp_path):
@@ -234,6 +304,8 @@ def test_compatible_transport_schema_and_secrets(cfg, packet, monkeypatch):
     assert request["allow_redirects"] is False and "tools" not in request["json"]
     assert "test-secret" not in json.dumps(request["json"])
     assert request["json"]["response_format"]["json_schema"]["strict"] is True
+    claims=request["json"]["response_format"]["json_schema"]["schema"]["properties"]["claims"]
+    assert set(claims["items"]["properties"]["value"]["enum"])=={f["value"] for f in packet["facts"].values()}
     assert "response_schema" not in json.loads(request["json"]["messages"][1]["content"])
 
 
@@ -376,3 +448,40 @@ def test_nonstandard_json_is_rejected(cfg, packet, monkeypatch, content):
     client = CompatibleClient(cfg, lambda *a, **kw: Response(json.dumps(body).encode()))
     with pytest.raises(ProviderError, match="INVALID_PROVIDER_RESPONSE"):
         client.generate("river", "analyst-model", packet)
+
+
+def test_continuous_traffic_change_reuses_unaffected_analysts(cfg, workflow, tmp_path):
+    workflow["continuous_review"]=True
+    client=FakeClient()
+    now=[0]
+    runner=Orchestrator(cfg,client,lambda:now[0])
+    audit=AuditLog(tmp_path/"roles.jsonl")
+    assert runner.run(workflow,audit)["status"]=="COMPLETED"
+    now[0]=61
+    workflow["traffic_assessment"]={"status":"ROUTE_BLOCKED","routes":{"ROAD":"BLOCKED"}}
+    second=runner.run(workflow,audit)
+    assert second["status"]=="COMPLETED"
+    assert [c[0] for c in client.calls[5:]]==["traffic","reviewer","coordinator"]
+    now[0]=310
+    assert not runner.run(workflow,audit)["cached"]
+
+
+def test_budget_restart_and_exponential_recovery(tmp_path,monkeypatch):
+    from src.review_policy import RequestBudget
+    now=[100]
+    monkeypatch.setattr("src.review_policy.time.time",lambda:now[0])
+    path=tmp_path/"budget.json"
+    def new():
+        b=RequestBudget({"requests_per_minute":5},lambda:now[0])
+        b.restore(path)
+        return b
+    b=new()
+    for _ in range(5):
+        assert not b.reserve()
+    assert new().reserve()==60
+    first=b.throttle(80)
+    b=new()
+    assert b.reserve()>=80
+    now[0]+=first+1
+    assert not b.reserve()
+    assert b.throttle(0)>=120

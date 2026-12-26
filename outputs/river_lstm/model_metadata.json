@@ -1,0 +1,26 @@
+{
+  "scaler_min": 71.073,
+  "scaler_max": 79.872,
+  "station_id": "UPPER_ANICUT",
+  "window": 12,
+  "target_mode": "delta",
+  "data_fingerprint": "15f31c3b8a15052a50330ca4eed34a72f79f67d2fbb6d2f5cc5361cab4189dd2",
+  "model_version": "upper-anicut-lstm-v2",
+  "features": [
+    "past_measured_level_m"
+  ],
+  "split": {
+    "train": [
+      "2021-01-21T10:30:00+05:30",
+      "2024-11-12T03:00:00+05:30"
+    ],
+    "validation": [
+      "2024-11-12T06:00:00+05:30",
+      "2025-06-25T16:00:00+05:30"
+    ],
+    "test": [
+      "2025-06-25T17:00:00+05:30",
+      "2025-12-30T05:00:00+05:30"
+    ]
+  }
+}

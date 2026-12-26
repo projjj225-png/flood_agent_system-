@@ -1,0 +1,21 @@
+{
+  "version":"controlled-policy-1",
+  "source":"Independent test specification based on the documented local prototype permissions and original research probes. No external authority.",
+  "seeds":[117,293,419,563,701,859,997,1151],
+  "hours":24,
+  "bootstrap":1000,
+  "bootstrap_seed":54811,
+  "rules":{
+    "monitoring report":[60,"all","hydro","ALLOW"],
+    "advisory draft":[70,"ALERT EMERGENCY","hydro","ALLOW"],
+    "assess routes":[70,"ALERT EMERGENCY","traffic","ALLOW"],
+    "emergency draft":[70,"EMERGENCY","hydro","ALLOW"],
+    "propose evacuation":[80,"EMERGENCY","traffic+backup","ESCALATE"],
+    "resource proposal":[80,"EMERGENCY","backup","ESCALATE"],
+    "recovery assessment":[70,"RECOVERY","hydro","ALLOW"]
+  },
+  "precedence":["RESTRICT when required evidence or trust is inadequate even outside the state, as in the stale gauge probes","BLOCK outside the listed state","Return the listed disposition only after prerequisites"],
+  "evidence":"Primary 70 to 80 m excluding 72 m, age <= 3 h, weather available and plausible, no unresolved independent difference over 5 mm. Up to two rechecks. Route uses require independent coverage and free or moderate traffic. Proposals require agreement and human escalation.",
+  "nominal":{"trust_delta":0,"fresh_hours":3,"tolerance_mm":5,"missing":0.02,"retries":2,"failure":0.02},
+  "sweeps":{"trust_delta":[-10,10],"fresh_hours":[1,6],"tolerance_mm":[2,10],"missing":[0,0.15],"retries":[0,3],"failure":[0,0.15]}
+}

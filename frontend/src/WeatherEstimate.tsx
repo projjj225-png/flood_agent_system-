@@ -38,7 +38,7 @@ type Score = {
   coverage: number;
   half_width_m: number;
 };
-type Result = {
+export type Result = {
   scope: string;
   authorizes_actions: boolean;
   affects_risk_assessment: boolean;
@@ -179,7 +179,7 @@ function Plot({ d, h, now }: { d: Result; h: number; now: number }) {
     </>
   );
 }
-export function WeatherEstimate({ revision = 0 }: { revision?: number }) {
+export function WeatherEstimate({ revision = 0, snapshot }: { revision?: number; snapshot?:Result|null }) {
   const [result, set] = useState<Result>();
   const [error, fail] = useState("");
   const [h, pick] = useState(6);
@@ -190,6 +190,11 @@ export function WeatherEstimate({ revision = 0 }: { revision?: number }) {
     const c = new AbortController();
     let busy = false;
     async function load() {
+      if (snapshot!==undefined) {
+        try { if(snapshot) {set(validate(snapshot));fail("")} else set(undefined) }
+        catch(e){set(undefined);fail(String(e))}
+        return
+      }
       if (busy) return;
       busy = true;
       try {
@@ -221,7 +226,7 @@ export function WeatherEstimate({ revision = 0 }: { revision?: number }) {
       clearInterval(id);
       clearInterval(clock);
     };
-  }, [retry, revision]);
+  }, [retry, revision,snapshot]);
   const d = result;
   if (!d || now - Date.parse(d.origin) >= 3600000 || now < Date.parse(d.origin))
     return (
@@ -270,7 +275,7 @@ export function WeatherEstimate({ revision = 0 }: { revision?: number }) {
           {seasonal
             ? "Historical CWC median"
             : "Weather LSTM · Upper Anicut and Musiri"}{" "}
-          · Experimental research only
+          · {d.validation} · Experimental research only
         </small>
         <small>
           <Clock3 size={14} /> {fmtTime(new Date(now).toISOString())}

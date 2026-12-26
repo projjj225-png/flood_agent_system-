@@ -244,7 +244,9 @@ class WeatherAgent:
         timeout: float | tuple[float, float] = DEFAULT_TIMEOUT,
         past_days: int | None = None,
         session: Any = None,
+        soil_moisture: bool = False,
     ):
+        self.soil_moisture=soil_moisture
         self.latitude = latitude
         self.longitude = longitude
         self.timezone_name = timezone_name
@@ -264,7 +266,7 @@ class WeatherAgent:
         params: dict[str, Any] = {
             "latitude": self.latitude,
             "longitude": self.longitude,
-            "hourly": ",".join(HOURLY_VARIABLES),
+            "hourly": ",".join((*HOURLY_VARIABLES,"soil_moisture_0_to_1cm") if self.soil_moisture else HOURLY_VARIABLES),
             "current": ",".join(CURRENT_VARIABLES),
             "timezone": self.timezone_name,
         }
@@ -409,6 +411,9 @@ class WeatherAgent:
         }
         current = self._parse_current(payload, tz, errors)
         hourly = self._parse_hourly(payload, tz, errors)
+        soil=(payload.get("hourly") or {}).get("soil_moisture_0_to_1cm") if isinstance(payload.get("hourly"),dict) else None
+        if isinstance(soil,list) and len(soil)==len(hourly.get("time") or []):
+            hourly["variables"]["soil_moisture_0_to_1cm"]=soil
 
         if current["status"] == SECTION_UNAVAILABLE and hourly["status"] == SECTION_UNAVAILABLE:
             status = STATUS_UNAVAILABLE

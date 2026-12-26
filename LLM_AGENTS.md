@@ -1,5 +1,17 @@
 # Multi-model orchestration and response verification
 
+For local Groq reviews, set `FLOOD_LLM_API_KEY` privately in the project root
+`.env` and run `.\start_project.ps1`. Restart after editing the file. An existing
+nonempty process variable takes precedence. Only this credential is loaded from
+the file. The launcher adds `--llm` automatically when it finds the key.
+Direct API and workflow launches still accept `--llm`. Keep the key outside
+the frontend and never use a VITE_ prefix. Check Agent Monitoring after a new
+observation for the review status. A paused session needs Resume.
+If the launcher cannot see a key but this project's manually started Groq API
+is still running, it can reuse that API. A key set only in a different shell
+will disappear when that shell closes. Store it in the root .env for future
+launches. The launcher never copies a credential from another process.
+
 The shared river workflow now supports five advisory LLM roles: weather, river,
 traffic, reviewer, and coordinator. This covers CLI runs and real, simulated, and
 simulated-live dashboard workflows. Agent Monitoring displays each role's model,
@@ -77,7 +89,7 @@ supported citations, and no changes to deterministic decisions.
 
 1. Complete deterministic evidence validation, trust scoring, risk, permissions,
    and state evaluation. Freeze a bounded fact snapshot linked to the decision ID.
-2. Run weather, river, and traffic analysts concurrently against their domain facts.
+2. Run weather, river, and traffic analysts sequentially so a provider cooldown stops subsequent requests.
 3. Verify each response locally, then send the reviewer the original facts and
    sanitized reports. Rejected raw responses are never passed between agents.
 4. Run the coordinator only after the reviewer produces a fully verified report.
@@ -103,20 +115,25 @@ evidence remains labelled simulated throughout.
 
 ## Limits and operation
 
-Each review uses at most five requests, with no automatic retries. Defaults are
-1,800 output tokens per role, a 12-second provider read timeout, 128 KiB maximum
-response size, a 60-second minimum review interval, and a 300-second exact-snapshot
-cache. A changed snapshot never receives a cached report for old evidence.
-Concurrent review attempts return `BUSY`. These limits and cache are per backend
-process, not shared across replicas. Multiple replicas require a shared budget
-and coordination layer before production scaling.
+The continuous dashboard reads published results. Background evaluation triggers
+reviews on state, risk, evidence quality, freshness, conflict, trust threshold,
+river direction or traffic condition changes. The entry for a prior decision
+keeps its original identifiers. The default 300-second cache expires even if
+the evidence has not changed. Expiry alone does not trigger another review.
+Unchanged analyst packets can reuse verified results with their original
+snapshot identifiers. The reviewer and coordinator still see decision-wide facts.
 
-Reviews execute synchronously in the calling workflow. Network connect/read
-timeouts and elapsed-time checks limit normal stalls but are not an absolute
-wall-clock cancellation guarantee against a slowly streaming provider. Review
-latency can add three sequential provider stages to a dashboard refresh. Production
-deployments needing strict refresh deadlines should move inference to a background
-worker with durable jobs and a hard request deadline.
+Each review uses at most five requests. The shared local scheduler enforces
+the existing 60-second minimum review interval and rolling request budgets
+of 8 per minute and 500 per day (requests_per_minute and requests_per_day in
+config/llm_agents.json). These are local ceilings, not provider entitlements.
+The configured models, 1,800 output token limit and 12-second timeout remain.
+A 429 stops further requests. Recovery waits for the longer of Retry-After
+and an exponential delay starting at 60 seconds, plus positive jitter.
+The next eligible background evaluation retries. Provider token limits can
+extend this wait. Scheduling timestamps are stored in the ignored
+outputs/hybrid/groq-budget.json file for one backend instance. Independent
+hosts would need a shared limiter. CLI workflows run synchronously.
 
 Only bounded numeric/enumerated facts, identifiers, and sanitized reports are sent
 to the configured provider. Raw source text, filesystem paths, and credentials

@@ -442,6 +442,7 @@ def test_save_labels_mode_and_refuses_unavailable(tmp_path):
 
 def test_cli_exit_codes(capsys, monkeypatch):
     monkeypatch.delenv("TOMTOM_API_KEY", raising=False)
+    monkeypatch.setattr("src.tomtom.credential",lambda:None)
     assert main(["--mode", "simulated", "--scenario", "normal_flow"]) == 0
     assert "SIMULATED" in capsys.readouterr().out
     assert main(["--mode", "simulated", "--scenario", "missing_scenario"]) == 2

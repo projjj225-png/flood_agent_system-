@@ -9,7 +9,7 @@ Run `.\start_project.ps1` from the directory containing this file to launch the 
 For manual startup, use PowerShell window 1:
 
 ~~~powershell
-Set-Location 'C:\Users\harrs\Downloads\Final Year proj\Final Year proj\flood_project_v6_evidence_layer\proj'
+Set-Location "$HOME\Downloads\flood-project-latest"
 $py = 'D:\UpperAnicutForecastEnv\Scripts\python.exe'
 $env:OPENBLAS_NUM_THREADS = '1'
 $env:OMP_NUM_THREADS = '2'
@@ -19,7 +19,7 @@ $env:OMP_NUM_THREADS = '2'
 PowerShell window 2
 
 ~~~powershell
-Set-Location 'C:\Users\harrs\Downloads\Final Year proj\Final Year proj\flood_project_v6_evidence_layer\proj\frontend'
+Set-Location "$HOME\Downloads\flood-project-latest\frontend"
 $env:API_PROXY_TARGET = 'http://127.0.0.1:8766'
 npm.cmd run dev -- --host 127.0.0.1 --port 5173 --force
 ~~~

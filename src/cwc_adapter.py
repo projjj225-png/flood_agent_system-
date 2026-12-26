@@ -91,7 +91,14 @@ def _open_reader(path: Path):
         raise CwcConversionError(f"Input file not found: {path}")
     handle = path.open(newline="", encoding="utf-8-sig")
     reader = csv.DictReader(handle)
-    header = [h.strip() for h in (reader.fieldnames or [])]
+    aliases = {col.casefold(): col for col in REQUIRED_CWC_COLUMNS + METADATA_COLUMNS}
+    aliases.update({"station name": COL_STATION,"station_name":COL_STATION,
+                    "timestamp":COL_TIME,"date time":COL_TIME,"datetime":COL_TIME,
+                    "water level (m)":COL_LEVEL,"river_level_m":COL_LEVEL,"water level":COL_LEVEL})
+    header = [aliases.get(h.strip().casefold(),h.strip()) for h in (reader.fieldnames or [])]
+    if any(header.count(c)>1 for c in REQUIRED_CWC_COLUMNS):
+        handle.close()
+        raise CwcConversionError("Ambiguous duplicate telemetry columns")
     reader.fieldnames = header
     missing = [c for c in REQUIRED_CWC_COLUMNS if c not in header]
     if missing:

@@ -41,6 +41,7 @@ class DisasterState(str, Enum):
 # Explicit allowlists: capabilities not listed are denied.
 STATE_CAPABILITIES = {
     DisasterState.NORMAL: frozenset({
+        "request_evidence_reverification",
         "read_weather",
         "read_river",
         "read_traffic",

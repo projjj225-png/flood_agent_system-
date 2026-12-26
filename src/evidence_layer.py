@@ -324,8 +324,10 @@ def comparison_records(evidence: Any, reference: datetime,
     for source in cross.get("compared_with") or []:
         conflicts = [d for d in details if d.get("other_source") == source]
         name = Path(str(source)).name
+        instrument=(cross.get("attested") or {}).get(source)
         content = {"source": name, "conflicts": [(d.get("observed_at"), d.get("other_m"))
                                                  for d in conflicts]}
+        if instrument: content["instrument"]=instrument
         latest = max((parse_timestamp(d["observed_at"]) for d in conflicts
                       if d.get("observed_at")), default=None)
         records.append({
@@ -339,7 +341,7 @@ def comparison_records(evidence: Any, reference: datetime,
             "retrieved_at": None,
             "retrieval_note": "File source: read for this decision.",
             "location": {"station_id": _obj(evidence).get("station_id")},
-            "value": {"conflicting_readings": [
+            "value": {"instrument":instrument,"conflicting_readings": [
                 {"observed_at": d.get("observed_at"), "other_m": d.get("other_m"),
                  "primary_m": d.get("primary_m"), "difference_m": d.get("difference_m"),
                  "affects_current_evidence": bool(d.get("affects_current_evidence"))}
@@ -707,33 +709,7 @@ def build_evidence_layer(evidence: Any, weather: Any, reverification: Any,
         from src.risk_assessment import assessment_mode_for
         view = assess_traffic(traffic, assessment_mode_for(evidence),
                               reference if simulated else decision_time)
-        tid = view["evidence_id"] or record_id("TRAFFIC_ROUTES", {"status": "UNAVAILABLE"})
-        findings = [_finding(code, "warning", code.replace("_", " ").lower())
-                    for code in view["reasons"]]
-        records.append({
-            "evidence_id": tid, "kind": "TRAFFIC_ROUTES",
-            "evidence_class": SIMULATED if view["is_simulated"] else
-                              LIVE_UNVERIFIED if view["routes"] else UNAVAILABLE,
-            "source": {"label": "SIMULATED_TEST_DATA" if view["is_simulated"] else "TOMTOM",
-                       "name": view["source"], "provider": "TomTom"},
-            "measurement_basis": "Vehicle probe traffic; retrieval time is an age proxy.",
-            "observed_at": None, "retrieved_at": view["retrieved_at"],
-            "value": view["routes"], "verification": {"status": "PROVIDER_REPORTED"},
-            "freshness": {"status": "FRESH" if view["routes"] else "UNKNOWN",
-                          "age_hours": view["age_hours"], "max_age_hours": view["max_age_hours"]},
-            "quality": {"status": view["status"]},
-            "uncertainty": ["No provider observation timestamp; road conditions can change."],
-            "limitations": ["Configured prototype routes; free traffic flow is not proof of flood safety."],
-            "validation": _validation(findings)})
-        claims.append({"claim_id": "C7_EVACUATION_ROUTES_USABLE",
-                       "statement": "All configured evacuation routes have usable traffic conditions.",
-                       "status": (SIMULATED_ONLY if view["is_simulated"] else ACCEPTED)
-                                 if view["all_routes_usable"] else REJECTED if view["blocked_routes"] else INSUFFICIENT,
-                       "safety_critical": True,
-                       "supporting_evidence_ids": [tid] if view["all_routes_usable"] else [],
-                       "contradicting_evidence_ids": [tid] if view["blocked_routes"] else [],
-                       "explanation": view["reasons"] or ["All configured routes are FREE_FLOW or MODERATE."],
-                       "authorizes_actions": False})
+        append_traffic(view,records,claims)
     audit_ok = True
     for record in records:
         audit_ok &= bool(audit_log.log(
@@ -783,3 +759,33 @@ def build_evidence_layer(evidence: Any, weather: Any, reverification: Any,
         layer["deny_reasons"] = deny + ["EVIDENCE_AUDIT_INCOMPLETE"] * (
             "EVIDENCE_AUDIT_INCOMPLETE" not in deny)
     return layer
+
+
+def append_traffic(view,records,claims):
+    tid = view["evidence_id"] or record_id("TRAFFIC_ROUTES", {"status": "UNAVAILABLE"})
+    findings = [_finding(code, "warning", code.replace("_", " ").lower())
+                for code in view["reasons"]]
+    records.append({
+        "evidence_id": tid, "kind": "TRAFFIC_ROUTES",
+        "evidence_class": SIMULATED if view["is_simulated"] else
+                          LIVE_UNVERIFIED if view["routes"] else UNAVAILABLE,
+        "source": {"label": "SIMULATED_TEST_DATA" if view["is_simulated"] else "TOMTOM",
+                   "name": view["source"], "provider": "TomTom"},
+        "measurement_basis": "Vehicle probe traffic; retrieval time is an age proxy.",
+        "observed_at": None, "retrieved_at": view["retrieved_at"],
+        "value": view["routes"], "verification": {"status": "PROVIDER_REPORTED"},
+        "freshness": {"status": "FRESH" if view["routes"] else "UNKNOWN",
+                      "age_hours": view["age_hours"], "max_age_hours": view["max_age_hours"]},
+        "quality": {"status": view["status"]},
+        "uncertainty": ["No provider observation timestamp; road conditions can change."],
+        "limitations": ["Configured prototype routes; free traffic flow is not proof of flood safety."],
+        "validation": _validation(findings)})
+    claims.append({"claim_id": "C7_EVACUATION_ROUTES_USABLE",
+                   "statement": "All configured evacuation routes have usable traffic conditions.",
+                   "status": (SIMULATED_ONLY if view["is_simulated"] else ACCEPTED)
+                             if view["all_routes_usable"] else REJECTED if view["blocked_routes"] else INSUFFICIENT,
+                   "safety_critical": True,
+                   "supporting_evidence_ids": [tid] if view["all_routes_usable"] else [],
+                   "contradicting_evidence_ids": [tid] if view["blocked_routes"] else [],
+                   "explanation": view["reasons"] or ["All configured routes are FREE_FLOW or MODERATE."],
+                   "authorizes_actions": False})

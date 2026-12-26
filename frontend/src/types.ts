@@ -31,6 +31,7 @@ export interface HourlyPoint {
 }
 
 export interface WeatherBlock {
+  soil_moisture?:number;
   status?: string;
   reason?: string;
   fetch_error?: string;
@@ -265,6 +266,7 @@ export interface EvidenceLayerBlock {
 }
 
 export interface EvidenceTrust {
+  previous?:number|null; change?:number|null;
   status: "SCORED" | "UNAVAILABLE";
   score: number | null;
   band: string;
@@ -292,9 +294,12 @@ export interface LLMReview {
   snapshot_id?: string;
   decision_id?: string;
   cached?: boolean;
+  expires_at?:string;
+  next_retry_at?:string;
+  previous_review?:LLMReview;
   distinct_models?: number;
   reports: Record<string, {
-    role: string; model: string; status: string; error_code?: string;
+    cached?:boolean; role: string; model: string; status: string; error_code?: string;
     http_status?: number; provider_code?: string; retry_after_seconds?: number;
     grounding_score: number | null;
     claims: {fact_id: string; statement: string; evidence_ids: string[]}[];
@@ -304,7 +309,29 @@ export interface LLMReview {
   disagreements: {role: string; code: string; fact_id?: string | null}[];
 }
 
+export type OperatingMode="exercise"|"hybrid"|"real";
 export interface DashboardDoc {
+  tomtom?:import("./TrafficMap").TomTomFeed;
+  control?:import("./Research").Control;
+  monitored?:boolean;
+  eligible?:boolean;
+  forecast_performance?:{source:string;hours:number;n:number;mae_cm:number;rmse_cm:number;bias_cm:number}[];
+  primary?:{id?:string;input_ids?:string[];rainfall?:Record<string,boolean[]>;origin:string;model:string;inputs:number[];updated_at:string;checkpoint:string|null;loaded:boolean;executed:boolean;required:number;available:number;timestamps:string[];replayed:string[];seeded?:string[];collected?:number;reconstructed?:number;input_quality?:string;input_shape:number[]|null;raw_cm:number[]|null;fallback_reason:string|null;rows:{time:string;hours:number;level:number;persistence:number;change_cm:number;expired?:boolean;movement?:string;reliability?:{floor_cm:number;n:number;agreement:number;above_n:number;above_pct:number|null}|null;trend:string;interval?:number[]}[]};
+  observation?:{source_type:string;timestamp:string;river_level_m:number};
+  verification?:{agent_id:string;verification_status:string;comparison:string;reason:string;confidence:number}[];
+  permissions?:Record<string,string>;
+  trust_history?:{time:string;river:number;weather:number;traffic:number}[];
+  previous_scores?:Record<string,number>;
+  snapshot_id?:string;
+  validation_metrics?: Record<string,Record<string,Record<string,number>>>;
+  operating_mode?:OperatingMode;
+  hybrid?:boolean;
+  scheduler_status?:string;
+  health?:Record<string,{attempt?:string;missing?:number;restart?:string;uptime_seconds?:number;failure?:string;collected?:number;reconstructed?:number;initialized?:number;model_since?:string;last_gap?:[string,string,number];status:string;success:string|null;next:string|null}>;
+  last_gauge?:{value_m:number;observed_at:string};
+  weather_estimate?:import("./WeatherEstimate").Result;
+  live_changes?:Record<string,{previous:string|null;at:string}>;
+  exercise?: import("./Exercise").Session;
   llm?: LLMReview;
   trust?: EvidenceTrust;
   monitoring?: {permissions:Record<string,string[]>;external:string[];rules?:Record<string,{to:string;when:string[];min_hours:number;min_observations:number;max_gap_hours:number|null}[]>; traffic:{status:string;retrieved_at?:string|null;is_simulated?:boolean|null;source?:string|null;reasons?:string[];summary?:{segments_available?:number;segments_total?:number;routes:Record<string,string>}}};

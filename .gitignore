@@ -2,6 +2,8 @@
 .venv/
 .env
 .env.local
+.env.*.tmp
+outputs/hybrid/traffic-cache.sqlite*
 
 # Python cache
 __pycache__/
@@ -24,9 +26,14 @@ outputs/audit/
 outputs/state/
 # Real-Time River Simulation: generated (fabricated) readings, rewritten every 5 minutes
 outputs/simulated_live/
+outputs/hybrid/
 
 # Trained CWC LSTM checkpoint, scaler, and local evaluation report
 outputs/river_lstm/
+outputs/weather_level/
+outputs/before.txt
+outputs/frontend-tests.log
+outputs/rolling_frontend_evidence.json
 
 # Workflow audit logs written to outputs/
 outputs/*_audit.jsonl
@@ -34,3 +41,7 @@ outputs/*_audit.jsonl
 # Local verification tools and logs
 /.review/
 /tests-review.log
+outputs/hybrid-tests.log
+outputs/*.log
+.env.*
+!.env.example

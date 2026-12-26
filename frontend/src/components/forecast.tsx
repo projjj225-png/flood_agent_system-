@@ -388,7 +388,7 @@ export function ForecastSection({ doc,performance=false }: { doc: AnalysisDoc,pe
       <div className="info-box">
         <h4>How this forecast works</h4>
         <ul>
-          <li>The models learn from <strong>{data?.accepted_readings ?? "—"} valid measured readings</strong> of the local CWC export ({fmtTime(data?.first)} – {fmtTime(data?.last)}); fill values, NaN and out-of-range readings are excluded.</li>
+          <li>The models learn from <strong>{data?.accepted_readings ?? "—"} valid measured readings</strong> of the local CWC export ({fmtTime(data?.first)} – {fmtTime(data?.last)}); fill values, non-numeric and out-of-range readings are excluded.</li>
           <li>The data are split by time: models train on the oldest 70%, are tuned on the next 15%, and are compared again on the newest 15% ({fmtShort(testPeriod?.[0])} – {fmtShort(testPeriod?.[1])}). The future is never used to predict the past.</li>
           <li>The selected model is published only if it beats <strong>persistence</strong> by at least 2% MAE on both validation and test periods, its validation residual range covers at least 80% of test values, and the test period has enough samples.</li>
 

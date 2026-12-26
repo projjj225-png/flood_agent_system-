@@ -1,0 +1,27 @@
+{
+  "origins": 68,
+  "distinct_hours": 123,
+  "origin_counts": {
+    "verification": {
+      "DEGRADED": 68
+    },
+    "quality": {
+      "ACCEPTABLE": 68
+    },
+    "confidence": {
+      "LOW": 68
+    },
+    "risk": {
+      "INDETERMINATE": 68
+    },
+    "condition": {
+      "INSUFFICIENT": 68
+    },
+    "outcome": {
+      "INSUFFICIENT_EVIDENCE": 68
+    }
+  },
+  "transitions": [],
+  "scope": "isolated historical windows",
+  "authorizes_actions": false
+}

@@ -47,8 +47,14 @@ def http_error(response, cfg, started):
     code = "RATE_LIMITED" if status == 429 else "AUTH_FAILED" if status in (401, 403) else "PROVIDER_HTTP_ERROR"
     retry = None
     try:
-        retry = float(getattr(response, "headers", {}).get("retry-after", ""))
-    except (ValueError, TypeError):
+        headers = getattr(response, "headers", {})
+        value = headers.get("Retry-After",headers.get("retry-after",""))
+        try:
+            retry = float(value)
+        except ValueError:
+            from email.utils import parsedate_to_datetime
+            retry = max(0, parsedate_to_datetime(value).timestamp()-time.time())
+    except (ValueError, TypeError, OverflowError, IndexError):
         pass
     provider_code = None
     try:
@@ -75,6 +81,9 @@ def compact_packet(packet):
                                     for c in report.get("claims", [])]
         upstream[role]["advisories"] = [{k: a[k] for k in ("code", "evidence_ids")}
                                         for a in report.get("advisories", [])]
+    # Every verified upstream claim already appears in the reviewer's fact dictionary.
+    for item in upstream.values():
+        item["claims"] = [c["fact_id"] if c["fact_id"] in packet["facts"] else c for c in item["claims"]]
     return {**packet, "verified_upstream_reports": upstream}
 
 

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { fetchAnalysis, fetchDashboard, fetchHealth, POLL_SECONDS } from "./api";
-import type { AnalysisDoc, DashboardDoc, Mode } from "./types";
+import { fetchExercise, fetchAnalysis, fetchMonitor, fetchHealth, POLL_SECONDS } from "./api";
+import type { AnalysisDoc, DashboardDoc, Mode, OperatingMode } from "./types";
 import { fmtTime } from "./format";
 import { Badge, SimulatedBanner } from "./components/common";
 import { LiveSimulationPanel } from "./components/simulation";
@@ -70,6 +70,14 @@ const MODE_LABEL: Record<Mode, string> = {
 
 
 export default function App() {
+  const [mode,switchMode]=useState<OperatingMode>("real");
+  useEffect(()=>{
+    const sync=()=>{const dev=window.location.hash==="#developer-testing"; switchMode(dev?"exercise":"real");setLoad({doc:null,error:null,loading:true,failedAt:null})}
+    const route=()=>{if((window.location.hash==="#developer-testing")!==(mode==="exercise"))sync()}
+    route()
+    window.addEventListener("hashchange",route)
+    return ()=>window.removeEventListener("hashchange",route)
+  },[mode]);
   const [online,setOnline] = useState<boolean|null>(null);
   const [load,setLoad] = useState<Load>({doc:null,error:null,loading:true,failedAt:null});
   const [analysis,setAnalysis] = useState<AnalysisDoc|null>(null);
@@ -82,7 +90,7 @@ export default function App() {
       if (busy) return;
       busy = true;
       try {
-        const r = await fetchDashboard("real","", "NORMAL",c.signal);
+        const r = mode==="exercise" ? await fetchExercise(c.signal) : await fetchMonitor(c.signal);
         if (!c.signal.aborted) setLoad({doc:r.ok?r.value:null,error:r.ok?null:r.error,loading:false,failedAt:null});
       } catch { if (!c.signal.aborted) setLoad({doc:null,error:"Monitoring unavailable",loading:false,failedAt:null}); }
       finally { busy=false; }
@@ -95,8 +103,8 @@ export default function App() {
       }).catch(()=>{if(!c.signal.aborted){setAnalysis(null);setError("Historical evaluation unavailable")}});
     }
     const initial = window.setTimeout(()=>{research(); void refresh();},0);
-    const timer = window.setInterval(()=>{void refresh(); research();},POLL_SECONDS*1000);
+    const timer = window.setInterval(()=>{void refresh(); void fetchHealth(c.signal).then(setOnline).catch(()=>setOnline(false));},POLL_SECONDS*1000);
     return ()=>{c.abort(); window.clearTimeout(initial); window.clearInterval(timer);};
-  },[revision]);
-  return <Command doc={load.doc?.mode==="real"?load.doc:null} online={online} analysis={analysis} error={load.error || (load.doc?"Unexpected monitoring mode":"")} researchError={error} refresh={()=>reload(v=>v+1)}/>;
+  },[revision,mode]);
+  return <Command key={mode+(load.doc?.observation?.source_type??load.doc?.exercise?.id??"")} mode={mode} demo={mode!=="real"} changeMode={(next)=>{setLoad({doc:null,error:null,loading:true,failedAt:null});switchMode(next)}} doc={load.doc} online={online} analysis={analysis} error={load.error || (load.doc?"Unexpected monitoring mode":"")} researchError={error} refresh={()=>reload(v=>v+1)}/>;
 }

@@ -14,7 +14,7 @@
     "ALERT": {"min_risk_level": "HIGH", "min_confidence": "LOW",
               "river_factor_min_level": null},
     "NORMAL": {"max_risk_level": "LOW", "min_confidence": "LOW",
-               "required_rules_all": ["R3_RIVER_BELOW_WARNING", "R6_RIVER_STEADY_OR_FALLING"],
+               "required_rules_all": ["R3_RIVER_BELOW_WARNING", "R6_RIVER_BELOW_RISE_RATE"],
                "forbidden_rules_any": []},
     "IMPROVED": {"max_risk_level": "MODERATE", "min_confidence": "LOW",
                  "required_rules_all": ["R3_RIVER_BELOW_WARNING"],

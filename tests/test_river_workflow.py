@@ -106,15 +106,15 @@ def test_resolved_conflict_records_per_conflict_evidence(tmp_path):
     assert result["conflicts_remaining"] == 0
 
 
-def test_normal_state_cannot_reverify(tmp_path):
+def test_normal_state_reverifies_without_external_authority(tmp_path):
     log = audit(tmp_path)
     result = run_simulated_scenario("conflict-resolves", make_service(tmp_path), log,
                                     as_of=SIM_AS_OF, disaster_state="NORMAL")
-    assert result["reverification"]["outcome"] == "NOT_AUTHORIZED"
-    assert result["reverification"]["authorization_decision"]["reason"] == "CAPABILITY_DENIED"
-    assert result["simulation_permission"] == "SIMULATION_RESTRICTED"
+    assert result["reverification"]["outcome"] == "RESOLVED"
+    assert result["simulation_permission"] == "SIMULATION_ALLOWED"
+    assert result["real_world_authorization"] == "RESTRICTED"
     events = [e["event"] for e in read_audit_log(log.path)]
-    assert "evidence_reverification_requested" not in events
+    assert "evidence_reverification_requested" in events
 
 
 def test_workflow_audit_trail_is_linked(tmp_path):

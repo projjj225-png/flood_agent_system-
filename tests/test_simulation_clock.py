@@ -66,9 +66,6 @@ def test_scenarios_under_a_real_clock(tmp_path, scenario, state):
     result = run_simulated_scenario(scenario, service, audit(tmp_path), as_of=SIM_AS_OF,
                                     disaster_state=state)
     outcome, permission = EXPECTED[scenario]
-    if state == "NORMAL" and scenario != "no-conflict":
-        # NORMAL does not permit reverification, so a conflict stays unresolved.
-        outcome, permission = "NOT_AUTHORIZED", "SIMULATION_RESTRICTED"
     assert result["evidence_freshness"] == "FRESH"
     assert result["reverification"]["outcome"] == outcome
     assert result["simulation_permission"] == permission

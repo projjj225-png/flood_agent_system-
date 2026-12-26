@@ -1,3 +1,8 @@
+import { ExtendedEvaluation } from "./ExtendedEvaluation";
+import { TrafficMap } from "./TrafficMap";
+import { CheckpointValidation } from "./CheckpointValidation";
+import { Experiments,Research,readable,EvidenceIds } from "./Research";
+import { Primary, Performance, Controls, SourcePanel } from "./Exercise";
 import { WeatherEstimate } from "./WeatherEstimate";
 import { useState, useEffect, type ReactNode } from "react";
 import {
@@ -24,7 +29,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type {
-  DashboardDoc as Doc,
+  DashboardDoc as Doc, OperatingMode,
   AnalysisDoc,
   Decision,
   AuditEvent,
@@ -82,7 +87,7 @@ const title =
 const label = (v: unknown) =>
   v == null || v === ""
     ? "Unavailable"
-    : String(v)
+    : readable(String(v))
         .replace(/_/g, " ")
         .toLowerCase()
         .replace(/^./, (c) => c.toUpperCase());
@@ -144,6 +149,7 @@ function Row({ name, v }: { name: string; v: unknown }) {
 }
 const states = ["NORMAL", "ALERT", "EMERGENCY", "RECOVERY"];
 function confirmed(d: Doc) {
+  if(d.exercise||d.monitored) return d.state?.persisted?.state ?? null;
   const s = d.state,
     e = s?.evaluation;
   return e?.outcome &&
@@ -232,19 +238,19 @@ function agents(d: Doc) {
       "Traffic Monitoring",
       Car,
       t?.status || "Not connected",
-      t?.is_simulated ? "SIMULATED traffic" : "TomTom",
+      d.monitored ? "TomTom · " + (t?.status??"Unavailable") : t?.is_simulated ? "SIMULATED traffic" : "TomTom",
       t?.retrieved_at,
       t?.summary?.segments_total != null
-        ? t.summary.segments_available +
+        ? (d.tomtom?.usable??t.summary.segments_available) +
           " of " +
           t.summary.segments_total +
-          " segments available"
+          (d.tomtom ? " usable segments" : " segments available")
         : "No road observations",
       t?.is_simulated ? "SIMULATION ONLY" : "Provider-reported route evidence",
       t?.summary && Object.keys(t.summary.routes).length > 0
         ? Object.entries(t.summary.routes)
             .map(([id, v]) => id + " · " + v)
-            .join(", ") + (t.reasons?.length ? " ? " + t.reasons.map(label).join(", ") : "")
+            .join(", ") + (t.reasons?.length ? " · " + t.reasons.map(label).join(", ") : "")
         : t?.reasons?.map(label).join(", ") || "Route conditions unknown.",
     ],
     [
@@ -256,12 +262,12 @@ function agents(d: Doc) {
       unit(e?.records?.length, "records") +
         " · " +
         unit(e?.claims?.length, "claims"),
-      e?.available
+      d.exercise ? (d.exercise.eligible?"Research eligible":"Research restricted") : e?.available
         ? e.real_world_evidence_sufficient
           ? "Sufficient"
           : "Insufficient"
         : null,
-      e?.deny_reasons?.map(label).join(" · ") || e?.reason,
+      d.exercise?"Real-world authorization blocked.":e?.deny_reasons?.map(label).join(" · ") || e?.reason,
     ],
     [
       "Risk Assessment",
@@ -325,7 +331,7 @@ function Overview({ d }: { d: Doc }) {
   const cards: [LucideIcon, string, string, string, number][] = [
     [
       Waves,
-      "River Level",
+      r?.level?.role==="LAST_KNOWN_NOT_CURRENT"?"Last known level":"River Level",
       unit(r?.level?.value_m, "m"),
       fmtShort(r?.level?.observed_at),
       2,
@@ -350,7 +356,7 @@ function Overview({ d }: { d: Doc }) {
       ShieldCheck,
       "Evidence Trust",
       d.trust?.status === "SCORED" && d.trust.score != null ? `${d.trust.score.toFixed(1)} / 100` : "Unavailable",
-      d.trust?.is_simulated ? "SIMULATED EVIDENCE" : label(d.trust?.band),
+      d.trust?.is_simulated ? "Research assessment" : label(d.trust?.band),
       3,
     ],
   ];
@@ -373,7 +379,7 @@ function Overview({ d }: { d: Doc }) {
           name="River level trend"
           to={2}
           sub={
-            "Measured · metres · " +
+            (d.exercise?"Synthetic sensor · metres · ":"Measured · metres · ") +
             (r?.level?.role === "LAST_KNOWN_NOT_CURRENT"
               ? "Last known"
               : label(r?.level?.role))
@@ -432,7 +438,7 @@ function Overview({ d }: { d: Doc }) {
             "No validation events"}
         </Panel>
         <Panel name="Recent capability decisions" to={6}>
-          {d.safety?.decisions?.length
+          {(d.permissions||d.exercise) ? Object.entries(d.permissions??d.exercise!.permissions).filter(([,v])=>v!=="BLOCK").slice(-5).map(([k,v])=><Row name={k} v={v} key={k}/>) : d.safety?.decisions?.length
             ? d.safety.decisions
                 .slice(-5)
                 .reverse()
@@ -570,7 +576,7 @@ function Matrix({ d, history }: { d: Doc; history: Doc[] }) {
               {[
                 "Agent",
                 "Capability",
-                "Permitted states",
+                "State", "Trust requirement","Previous permission","Last change", "Permitted states",
                 "Evidence gate",
                 "Decision",
                 "Explanation",
@@ -590,7 +596,7 @@ function Matrix({ d, history }: { d: Doc; history: Doc[] }) {
               return (
                 <tr key={c}>
                   <td>{label(event?.details?.agent_id)}</td>
-                  <td>{label(c)}</td>
+                  <td>{label(c)}</td><td>{d.state?.state_used_for_capability_checks}</td><td>{external?"Verified evidence required · score alone insufficient":"State policy"}</td><td>{d.live_changes?.[c]?.previous??"—"}</td><td>{fmtTime(d.live_changes?.[c]?.at)}</td>
                   <td>
                     {Object.entries(m?.permissions ?? {})
                       .filter(([, cs]) => cs.includes(c))
@@ -653,9 +659,9 @@ function States({ d }: { d: Doc }) {
       <div className="pair">
         <Panel name="State record">
           <Row name="Previous" v={last?.from} />
-          <Row name="Verified current" v={confirmed(d) || "Unverified"} />
+          <Row name={d.exercise?"Last confirmed research state":"Verified current"} v={confirmed(d) || "Unverified"} />
           <Row
-            name="Time in verified state"
+            name="Time in state"
             v={
               confirmed(d) && p?.entered_at
                 ? (
@@ -666,6 +672,7 @@ function States({ d }: { d: Doc }) {
             }
           />
           <Row name="Evaluation" v={s?.evaluation?.outcome} />
+          {s?.evaluation?.persistence && <p>Progress · {s.evaluation.persistence.observations} / {s.evaluation.persistence.required_observations} readings · {s.evaluation.persistence.span_hours} / {s.evaluation.persistence.required_hours} hours</p>}
           <p>{s?.evaluation?.reasons?.map(label).join(" · ")}</p>
         </Panel>
         <Panel
@@ -720,27 +727,37 @@ function States({ d }: { d: Doc }) {
     </>
   );
 }
-export function LLMReviewPanel({ review }: { review: Doc["llm"] }) {
-  return <Panel name="Multi-model evidence review" sub={review?.is_simulated ? "SIMULATED EVIDENCE" : "Advisory only"}>
-    <Row name="Review status" v={review?.status || "Unavailable"} />
+export function LLMReviewPanel({ review, compact }: { compact?:boolean; review: Doc["llm"] }) {
+  const previous=review?.previous_review
+  if(previous?.cached&&previous.decision_id&&previous.expires_at)review=previous
+  const expired=!!review?.expires_at&&!(Date.parse(review.expires_at)>Date.now())
+  const limited=!!review?.next_retry_at||review?.status==="RATE_LIMITED"
+  const connected=Object.values(review?.reports??{}).some(r=>!["FAILED","SKIPPED"].includes(r.status))
+  if(expired)return <Panel name="Multi-model evidence review"><p>Cached report expired · waiting for a meaningful change</p></Panel>
+  return <Panel name="Multi-model evidence review" sub={compact?"Advisory only":review?.is_simulated ? "SIMULATED EVIDENCE" : "Advisory only"}>
+    <Row name="Groq" v={limited?"Rate limited":connected?"Connected":review?.status==="BUSY"?"Review pending":"Unavailable"}/>
+    {review?.next_retry_at&&<Row name="Next eligible retry" v={fmtTime(review.next_retry_at)}/>}
+    {review?.cached&&<p>Using cached report · original decision {review.decision_id?.slice(0,10)} · valid until {fmtTime(review.expires_at)}</p>}
+    {review?.status==="COMPLETED"&&<p>Review completed</p>}
+    <Row name="Review status" v={review?.status==="DISABLED" && review.reason?.startsWith("No material change") ? "Unchanged · no new review" : review?.status || "Unavailable"} />
     <p>{review?.reason || "No LLM review was supplied by the backend."}</p>
     <p>{review?.disclaimer || "Reports cannot authorize actions or change flood risk or disaster state."}</p>
     {review?.snapshot_id && <>
       <Row name="Evidence scope" v={review.scope} />
       <Row name="Distinct models" v={String(review.distinct_models)} />
-      <Row name="Cached report" v={review.cached ? "Yes, matching snapshot" : "No"} />
-      <small>Snapshot: {review.snapshot_id}</small>
+      <Row name="Cached report" v={review.cached ? "Yes, original snapshot" : "No"} />
+      <EvidenceIds ids={[review.snapshot_id]}/>
     </>}
     {Object.entries(review?.reports || {}).map(([role, report]) => <details key={role}>
-      <summary>{label(role)} · {report.status} · {report.model}</summary>
+      <summary>{label(role)} · {report.status} · {report.model}{report.cached?" · cached":""}</summary>
       <Row name="Response grounding" v={report.grounding_score == null ? "Unavailable" : `${report.grounding_score.toFixed(1)} / 100`} />
       <p>Claim and citation matching only; separate from the evidence trust score.</p>
       {report.error_code && <p>{label(report.error_code)}</p>}
       {report.http_status && <p>Provider HTTP status: {report.http_status}</p>}
       {report.provider_code && <p>Provider code: {report.provider_code}</p>}
       {report.retry_after_seconds != null && <p>Provider requested a wait of {report.retry_after_seconds} seconds when this report was generated.</p>}
-      {report.claims.map(claim => <p key={claim.fact_id}>{claim.statement}<br /><small>Evidence: {claim.evidence_ids.join(", ")}</small></p>)}
-      {report.advisories.map(advice => <p key={advice.code}>{advice.message}<br /><small>Evidence: {advice.evidence_ids.join(", ")}</small></p>)}
+      {report.claims.map(claim => <div key={claim.fact_id}>{claim.statement}<br /><small>Evidence: <EvidenceIds ids={claim.evidence_ids}/></small></div>)}
+      {report.advisories.map(advice => <div key={advice.code}>{advice.message}<br /><small>Evidence: <EvidenceIds ids={advice.evidence_ids}/></small></div>)}
       {report.rejections.map((r, i) => <p key={i}>Rejected: {label(r.code)}{r.fact_id ? ` (${r.fact_id})` : ""}</p>)}
     </details>)}
   </Panel>;
@@ -749,13 +766,14 @@ export function LLMReviewPanel({ review }: { review: Doc["llm"] }) {
 export function TrustScorePanel({ trust }: { trust: Doc["trust"] }) {
   return <Panel name="Evidence Trust Score" sub={trust?.data_label || "Evidence reliability"}>
     <Row name="Score" v={trust?.status === "SCORED" && trust.score != null ? `${trust.score.toFixed(1)} / 100` : "Unavailable"} />
+    <Row name="Previous score" v={trust?.previous??"No previous cycle"}/><Row name="Change" v={trust?.change??"—"}/>
     <Row name="Band" v={trust?.band || "UNAVAILABLE"} />
     <p>{trust?.disclaimer || "No trust assessment was supplied by the backend."}</p>
     {trust?.caps_applied.map(cap => <Row key={cap.reason} name={label(cap.reason)} v={`Maximum ${cap.maximum}`} />)}
     {trust?.status === "UNAVAILABLE" && <p>{trust.reasons.map(label).join(", ")}</p>}
     {Object.entries(trust?.agents || {}).map(([name, agent]) => <details key={name}>
-      <summary>{label(name)}: {agent.present ? `${agent.score.toFixed(1)} / 100` : "Missing evidence"} ? weight {Math.round(agent.weight * 100)}%</summary>
-      <p>{label(agent.evidence_class)} ? Contribution {agent.contribution.toFixed(1)} points</p>
+      <summary>{label(name)}: {agent.present ? `${agent.score.toFixed(1)} / 100` : "Missing evidence"} · weight {Math.round(agent.weight * 100)}%</summary>
+      <p>{label(agent.evidence_class)} · Contribution {agent.contribution.toFixed(1)} points</p>
       {Object.entries(agent.factors).map(([key, factor]) => <div key={key}>
         <Row name={label(key)} v={`${factor.score.toFixed(1)} / 100`} />
         <p>{factor.explanation}</p>
@@ -769,7 +787,7 @@ export function TrustScorePanel({ trust }: { trust: Doc["trust"] }) {
 function Trust({ d, history }: { d: Doc; history: Doc[] }) {
   const r = d.river,
     e = d.evidence_layer;
-  const records = history
+  const records = d.exercise ? d.exercise.timeline.map(t=>({time:fmtTime(t.time),score:t.trust})) : history
     .filter((x) => x.trust?.status === "SCORED" && x.trust.score != null
       && x.trust.config_version === d.trust?.config_version)
     .map((x) => ({
@@ -796,7 +814,7 @@ function Trust({ d, history }: { d: Doc; history: Doc[] }) {
             name="Current conflicts"
             v={r?.cross_source_check?.conflicts_affecting_current_evidence}
           />
-          <Row name="Historical reliability" v="Not scored" />
+          <Row name="Historical reliability" v={d.exercise?"Up to 12 prior checks per research agent":"Recent validation checks"} />
         </Panel>
         <Panel
           name="Evidence trust history"
@@ -894,10 +912,12 @@ function Live({
             <WeatherSection doc={d} />
             <RiverSection doc={d} />
           </details>
-          <LLMReviewPanel review={d.llm} />
+          {d.exercise?.review&&<p>Last change reviewed · {fmtTime(d.exercise.review.reviewed_at)}</p>}
+          <LLMReviewPanel compact={d.monitored} review={d.exercise?.review??d.llm} />
         </>
       );
     case 2:
+      if(d.exercise||d.monitored) return null;
       return (
         <>
           {" "}
@@ -953,6 +973,7 @@ function Live({
     case 3:
       return <Trust d={d} history={history} />;
     case 4:
+      if(d.control)return <details><summary>Risk engine diagnostics</summary><RiskSection doc={d}/></details>
       return (
         <>
           <div className="tabs">
@@ -973,7 +994,7 @@ function Live({
     case 5:
       return <States d={d} />;
     case 6:
-      return <Matrix d={d} history={history} />;
+      return (d.monitored||d.exercise)?<details><summary>Underlying real-world authorization checks at evaluation start</summary><Matrix d={d} history={history}/></details>:<Matrix d={d} history={history} />;
     case 9:
       return <Audit events={history.flatMap((x) => x.audit?.events ?? [])} />;
     default:
@@ -982,12 +1003,16 @@ function Live({
 }
 export function Command({
   doc: d,
+  demo, mode,
   analysis: a,
   error,
   researchError,
   online,
   refresh,
 }: {
+  demo?:boolean;
+  mode?:OperatingMode;
+  changeMode?:(next:OperatingMode)=>void;
   doc: Doc | null;
   analysis: AnalysisDoc | null;
   error: string;
@@ -1065,6 +1090,7 @@ export function Command({
             </div>
           );
         })}
+        <a href="#developer-testing"><Database size={18}/>Developer testing</a>
         <div className="prototype">
           <Database size={17} /> Research prototype
           <small>Decision support only</small>
@@ -1078,6 +1104,7 @@ export function Command({
         >
           <Menu />
         </button>
+        {mode==="exercise"&&<b>Isolated developer test</b>}
         <MapPin size={18} />
         <b>Upper Anicut</b>
         <span>Cauvery River · Tamil Nadu, India</span>
@@ -1097,7 +1124,7 @@ export function Command({
       </header>
       <main key={page}>
         <div className="flex heading">
-          <h1>{pages[page]}</h1>
+          <h1>{mode==="exercise"?"Developer testing":pages[page]}</h1>
           {research ? (
             <Tag v="Historical research" />
           ) : (
@@ -1108,14 +1135,26 @@ export function Command({
             </div>
           )}
         </div>
-        {page === 2 && <WeatherEstimate revision={forecastRevision} />}
+        {mode==="exercise"&&<p>Isolated test inputs · accelerated clock · open Overview to return to automatic monitoring.</p>}
+        {mode==="exercise"&&<Experiments/>}
+        {page===7&&<ExtendedEvaluation/>}
+        {research&&<CheckpointValidation performance={page===8}/>}
+        {d && (!research?<SourcePanel d={d} page={page}/>:<details><summary>Additional model benchmarks and source details</summary><SourcePanel d={d} page={page}/></details>)}
+        {d?.monitored&&page===1&&<TrafficMap d={d}/>}
+        {d?.exercise && <Controls d={d} page={page} refresh={refresh}/>}
+        {d?.control&&<Research d={d} c={d.control} page={page} dev={mode==="exercise"} refresh={refresh}/>}
+        {d?.monitored&&page===2&&<><Primary d={d}/><Performance d={d}/></>}
+        {mode==="exercise"&&d?.exercise&&<details><summary>Computed forecast, verification and permissions</summary>
+          <p>{d.exercise.forecast?.model??"Forecast withheld"} · {d.exercise.forecast?.rows.map(r=>"+"+r.hours+"h "+r.level+" m").join(" · ")}</p>
+          {Object.entries(d.exercise.permissions).map(([name,value])=><p key={name}>{name} · {value}</p>)}</details>}
+        {page === 2 && (d?.monitored||demo?<details><summary>Separate real-clock weather estimate</summary><WeatherEstimate revision={forecastRevision} snapshot={d?.snapshot_id?d.weather_estimate??null:undefined}/></details>:<WeatherEstimate revision={forecastRevision} snapshot={d?.snapshot_id?d.weather_estimate??null:undefined}/>)}
         {research ? (
           a ? (
             page === 7 ? (
-              <ForecastSection doc={a} />
+              <details><summary>Earlier forecasting study</summary><ForecastSection doc={a} /></details>
             ) : (
               <>
-                <ForecastSection doc={a} performance />
+                <details><summary>Earlier model benchmarks</summary><ForecastSection doc={a} performance /></details>
                 <details>
                   <summary>Dataset quality and station comparison</summary>
                   <HistoricalAnalysisSection doc={a} />
@@ -1141,9 +1180,7 @@ export function Command({
           </>
         )}
         <footer>
-          {title}
-          <br />
-          Predictions cannot authorize emergency actions.
+          {d?.monitored?"Research assessment · External emergency actions disabled":title}
         </footer>
       </main>
     </div>

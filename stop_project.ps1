@@ -1,3 +1,4 @@
+param([int]$KeepBackend = 0)
 $ErrorActionPreference = "Stop"
 
 $projectRoot = (Resolve-Path -LiteralPath $PSScriptRoot).Path.TrimEnd("\")
@@ -15,6 +16,7 @@ try {
 $runtimeDirectory = Join-Path $runtimeBase $rootHash
 
 foreach ($service in "frontend", "backend") {
+    if ($service -eq "backend" -and $KeepBackend) { continue }
     $pidFile = Join-Path $runtimeDirectory "$service.pid"
     if (-not (Test-Path -LiteralPath $pidFile)) {
         continue
@@ -48,14 +50,28 @@ foreach ($service in "frontend", "backend") {
     Remove-Item -LiteralPath $pidFile -Force
 }
 
+# Handle direct launches from this exact workspace, including npm's .bin path.
+foreach ($port in 5173, 8766) {
+    foreach ($listener in Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) {
+        if ($port -eq 8766 -and $listener.OwningProcess -eq $KeepBackend) { continue }
+        $proc = Get-CimInstance Win32_Process -Filter "ProcessId = $($listener.OwningProcess)"
+        $line = $proc.CommandLine
+        if ($line -match [regex]::Escape($projectRoot + "\") -and
+            (($port -eq 5173 -and $line -match 'vite\.js.*--port 5173\b') -or
+             ($port -eq 8766 -and $line -match '-m src\.river_api .*--port 8766\b'))) {
+            Stop-Process -Id $proc.ProcessId -Force
+        }
+    }
+}
 $remaining = @()
 foreach ($port in 5173, 8766) {
     $listeners = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
     foreach ($listener in $listeners) {
+        if ($port -eq 8766 -and $listener.OwningProcess -eq $KeepBackend) { continue }
         $remaining += "Port $port is still occupied by PID $($listener.OwningProcess); it was not stopped because it is not tracked as this project's server."
     }
 }
 if ($remaining.Count -gt 0) {
     throw ($remaining -join "`n")
 }
-Write-Output "Project frontend/backend ports 5173 and 8766 are available."
+if (-not $KeepBackend) { Write-Output "Project frontend/backend ports 5173 and 8766 are available." }
