@@ -310,6 +310,22 @@ export interface LLMReview {
 }
 
 export type OperatingMode="exercise"|"hybrid"|"real";
+export interface ApiHealth {
+  reachable:boolean;
+  monitoring?:{
+    scheduler_status:string;
+    snapshot_status?:string;
+    reason?:string|null;
+    gauge?:{
+      status:string;
+      reason?:string|null;
+      last_attempt_at?:string|null;
+      last_fetch_at?:string|null;
+      last_valid_observation_at?:string|null;
+      next_retry_at?:string|null;
+    };
+  };
+}
 export interface DashboardDoc {
   tomtom?:import("./TrafficMap").TomTomFeed;
   control?:import("./Research").Control;

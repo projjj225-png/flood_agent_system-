@@ -14,6 +14,7 @@ from src.hybrid import Hybrid, SETTINGS, ROOT, floor_time
 from src.exercise import Exercise, review_slot, MIN_TRUST
 from src.review_policy import material_key
 from src.weather_level_service import weather_report
+from src.river_monitoring_agent import parse_timestamp
 
 
 def acquire(root):
@@ -160,6 +161,7 @@ class Continuous:
         while not self.stopped.is_set():
             attempted=self.clock().isoformat()
             delay=period
+            reason=None
             try:
                 data=self.refresh(name)
                 stamp=(data.get("retrieved_at") if name=="Traffic" else None) or self.clock().isoformat()
@@ -169,8 +171,18 @@ class Continuous:
                 if name=="Weather forecast":
                     delay=min(period,3601-int(time.time())%3600)
                 if name=="NWDP":
-                    age=(self.clock()-datetime.fromisoformat(data["latest_record_observed_at"])).total_seconds()
-                    if age>3600*self.dashboard.service.config["max_age_hours"]:
+                    observed=parse_timestamp(data.get("latest_record_observed_at"))
+                    now=parse_timestamp(self.clock().isoformat())
+                    if observed is None or now is None:
+                        raise ValueError("NWDP timestamp missing or not timezone-aware")
+                    age=(now-observed).total_seconds()
+                    if age < -300:
+                        status="Unavailable · provider timestamp is in the future"
+                        reason="Latest NWDP observation is later than the monitoring clock."
+                    elif age>3600*self.dashboard.service.config["max_age_hours"]:
+                        reason=(f"Latest verified station observation was {observed.isoformat()} "
+                                f"({age/3600:.2f} h old; freshness limit "
+                                f"{self.dashboard.service.config['max_age_hours']:.2f} h).")
                         status="Stale · no recent station sample"
             except Exception as exc:
                 failures+=1
@@ -179,6 +191,12 @@ class Continuous:
                         "Traffic":"Unavailable · check TomTom configuration or routes",
                         "NWDP":"Unavailable · provider or identity failure",
                         "Weather forecast":"Degraded · model inputs or checkpoint unavailable"}[name]
+                if name=="NWDP" and self.gauge:
+                    reason=(self.gauge[0].get("error") or
+                            "; ".join(self.gauge[0].get("failed_checks",[])) or
+                            f"{type(exc).__name__} while validating NWDP data")
+                else:
+                    reason=f"{type(exc).__name__} during {name} refresh"
                 delay=min(period,max(300 if name=="NWDP" else 1,self.settings["retry_seconds"]*2**min(6,failures-1)))
                 logging.warning("%s refresh failed (%s)",name,type(exc).__name__)
             if name=="Traffic":
@@ -186,7 +204,8 @@ class Continuous:
                 delay=max(30,(self.traffic or {}).get("retry_seconds",900))
             with self.guard:
                 due=self.clock()+timedelta(seconds=delay)
-                self.health[name]=dict(status=status,attempt=attempted,success=stamp,next=due.isoformat())
+                self.health[name]=dict(status=status,attempt=attempted,success=stamp,
+                                       next=due.isoformat(),reason=reason)
             self.wait_until(due)
 
     def evaluate_live(self):

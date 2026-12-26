@@ -8,7 +8,7 @@ services:
     volumes:
       - flood-runtime:/app/outputs
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8766/health', timeout=3)"]
+      test: ["CMD", "python", "-c", "import json,sys,urllib.request; d=json.load(urllib.request.urlopen('http://127.0.0.1:8766/health',timeout=3)); sys.exit(0 if d.get('status')=='ok' and d.get('monitoring',{}).get('scheduler_status')=='RUNNING' else 1)"]
       interval: 15s
       timeout: 5s
       retries: 4

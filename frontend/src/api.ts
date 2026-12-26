@@ -1,5 +1,6 @@
 import type {
   AnalysisDoc,
+  ApiHealth,
   DashboardDoc,
   Mode,
   ScenarioList,
@@ -229,9 +230,16 @@ async function request<T>(
   }
 }
 
-export const fetchHealth = async (signal: AbortSignal): Promise<boolean> => {
+export const fetchHealth = async (signal: AbortSignal): Promise<ApiHealth> => {
   const response = await fetch("/api/health", { signal });
-  return response.ok;
+  if (!response.ok) return { reachable: false };
+  const value: unknown = await response.json();
+  return {
+    reachable: true,
+    monitoring: isRecord(value) && isRecord(value.monitoring)
+      ? value.monitoring as unknown as ApiHealth["monitoring"]
+      : undefined,
+  };
 };
 
 export const fetchMonitor = (signal:AbortSignal) => request("/monitor",signal,{},parseDashboard);

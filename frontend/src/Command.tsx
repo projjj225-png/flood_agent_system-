@@ -29,6 +29,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type {
+  ApiHealth,
   DashboardDoc as Doc, OperatingMode,
   AnalysisDoc,
   Decision,
@@ -1008,6 +1009,7 @@ export function Command({
   error,
   researchError,
   online,
+  serviceHealth,
   refresh,
 }: {
   demo?:boolean;
@@ -1018,6 +1020,7 @@ export function Command({
   error: string;
   researchError: string;
   online: boolean | null;
+  serviceHealth?: ApiHealth | null;
   refresh: () => void;
 }) {
   const [forecastRevision, updateForecast] = useState(0);
@@ -1047,6 +1050,8 @@ export function Command({
       );
   }, [d]);
   const research = page === 7 || page === 8;
+  const monitoringHealth = serviceHealth?.monitoring;
+  const gaugeHealth = monitoringHealth?.gauge;
   const missing = (msg: string) =>
     msg ? (
       <div className="box" role="alert">
@@ -1109,7 +1114,7 @@ export function Command({
         <b>Upper Anicut</b>
         <span>Cauvery River · Tamil Nadu, India</span>
         <Tag
-          v={online == null ? "Checking" : online ? "Connected" : "Offline"}
+          v={online == null ? "API checking" : online ? "API connected" : "API offline"}
         />
         <button
           aria-label="Refresh data"
@@ -1123,6 +1128,14 @@ export function Command({
         </button>
       </header>
       <main key={page}>
+        {mode === "real" && <section className="box" aria-live="polite" aria-label="Monitoring service health">
+          <b>Monitoring service</b>{" "}<Tag v={monitoringHealth?.scheduler_status ?? (online ? "Starting" : "Unavailable")} />
+          <span> Gauge source </span><Tag v={gaugeHealth?.status ?? "Waiting for first check"} />
+          <p>Last valid gauge observation: {fmtTime(gaugeHealth?.last_valid_observation_at)}
+            {" · "}Next retry: {fmtTime(gaugeHealth?.next_retry_at)}</p>
+          {(gaugeHealth?.reason || monitoringHealth?.reason) &&
+            <p role="status">{gaugeHealth?.reason || monitoringHealth?.reason}</p>}
+        </section>}
         <div className="flex heading">
           <h1>{mode==="exercise"?"Developer testing":pages[page]}</h1>
           {research ? (

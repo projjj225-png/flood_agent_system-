@@ -150,6 +150,7 @@ try {
             $health = Invoke-RestMethod -Uri "http://127.0.0.1:8766/health" -TimeoutSec 2
             $root = Invoke-RestMethod -Uri "http://127.0.0.1:8766/" -TimeoutSec 2
             if ($health.status -eq "ok" -and $health.schema_version -eq "1.0" -and
+                $health.monitoring.scheduler_status -eq "RUNNING" -and
                 ($root.endpoints -join "`n") -match "/dashboard/historical-forecast") {
                 $backendReady = $true
                 break
@@ -159,7 +160,7 @@ try {
         }
     }
     if (-not $backendReady) {
-        throw "The updated backend did not pass health and historical-route checks within 60 seconds."
+        throw "The updated backend did not pass API, monitoring-scheduler and historical-route checks within 60 seconds."
     }
     Write-Output "Backend healthy at http://127.0.0.1:8766"
 

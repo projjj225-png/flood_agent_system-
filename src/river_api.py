@@ -89,6 +89,76 @@ ENDPOINTS = [
 ]
 
 
+def health_document(dashboard: Any = None) -> dict[str, Any]:
+    """Report API and monitoring availability as separate health dimensions."""
+    body: dict[str, Any] = {"status": "ok", "api_status": "CONNECTED",
+                            "schema_version": SCHEMA_VERSION}
+    if dashboard is None:
+        body["monitoring"] = {"scheduler_status": "NOT_CONFIGURED",
+                              "reason": "Dashboard and monitoring were disabled at startup."}
+        return body
+
+    jobs = getattr(dashboard, "continuous", None)
+    if jobs is None:
+        reason = getattr(dashboard, "scheduler_start_error", None)
+        body["monitoring"] = {
+            "scheduler_status": "START_FAILED" if reason else "STARTING",
+            "snapshot_status": "UNAVAILABLE", "reason": reason or "Monitoring scheduler has not started.",
+            "gauge": {"status": "WAITING", "reason": reason or "Monitoring scheduler has not started.",
+                      "last_attempt_at": None, "last_fetch_at": None,
+                      "last_valid_observation_at": None, "next_retry_at": None},
+        }
+        return body
+
+    with jobs.guard:
+        gauge = dict(jobs.health.get("NWDP", {}))
+        last = jobs.last_gauge if isinstance(jobs.last_gauge, dict) else {}
+        observed = parse_timestamp(last.get("observed_at"))
+        now = parse_timestamp(jobs.clock().isoformat())
+        maximum_age = jobs.dashboard.service.config.get("max_age_hours", 3.0)
+        if observed is not None and now is not None and isinstance(maximum_age, (int, float)):
+            age_hours = (now - observed).total_seconds() / 3600
+            current_status = str(gauge.get("status", ""))
+            can_refresh_age_status = current_status == "OK" or current_status.startswith("Stale")
+            if age_hours > maximum_age and can_refresh_age_status:
+                gauge["status"] = "STALE"
+                gauge["reason"] = (f"Last verified observation was {observed.isoformat()} "
+                                    f"({age_hours:.2f} h old; freshness limit {maximum_age:.2f} h).")
+            elif age_hours < -5 / 60 and can_refresh_age_status:
+                gauge["status"] = "INVALID TIMESTAMP"
+                gauge["reason"] = "Last verified observation is more than five minutes in the future."
+        monitor_doc = jobs.monitor.doc if isinstance(jobs.monitor.doc, dict) else {}
+        monitor_error = monitor_doc.get("error")
+        scheduler = "RUNNING" if jobs.started and not jobs.stopped.is_set() else "STOPPED"
+        body["monitoring"] = {
+            "scheduler_status": scheduler,
+            "snapshot_status": "UNAVAILABLE" if monitor_error else "AVAILABLE",
+            "reason": monitor_error,
+            "gauge": {
+                "status": gauge.get("status", "WAITING FOR FIRST CHECK"),
+                "reason": gauge.get("reason"),
+                "last_attempt_at": gauge.get("attempt"),
+                "last_fetch_at": gauge.get("success"),
+                "last_valid_observation_at": observed.isoformat() if observed else None,
+                "next_retry_at": gauge.get("next"),
+            },
+        }
+    return body
+
+
+def start_monitoring(dashboard: Any, service: RiverEvidenceService) -> None:
+    """Start monitoring independent of the API bind address (including containers)."""
+    if dashboard is None:
+        return
+    from src.continuous import Continuous
+    dashboard.live_archive = service.resolve_path("outputs/live/dashboard.jsonl")
+    try:
+        Continuous(dashboard).start()
+    except Exception as exc:
+        dashboard.scheduler_start_error = f"Monitoring scheduler failed to start ({type(exc).__name__})."
+        print(dashboard.scheduler_start_error, file=sys.stderr)
+
+
 def make_handler(provider: EvidenceProvider,
                  request_timeout: float | None = DEFAULT_REQUEST_TIMEOUT,
                  dashboard: Any = None):
@@ -146,7 +216,7 @@ def make_handler(provider: EvidenceProvider,
                     self.end_headers()
                     return self.wfile.write(data)
             if parts.path == "/health":
-                return self._send(200, {"status": "ok", "schema_version": SCHEMA_VERSION})
+                return self._send(200, health_document(dashboard))
             if parts.path == "/":
                 return self._send(200, {"service": "River evidence API",
                                         "schema_version": SCHEMA_VERSION,
@@ -382,10 +452,7 @@ def main(argv: list[str] | None = None) -> int:
                                      cache_seconds=args.cache_seconds)
     server = create_server(service, args.host, args.port, args.cache_seconds,
                            dashboard=dashboard)
-    if dashboard and args.host in ("127.0.0.1","localhost"):
-        from src.continuous import Continuous
-        dashboard.live_archive = service.resolve_path("outputs/live/dashboard.jsonl")
-        Continuous(dashboard).start()
+    start_monitoring(dashboard, service)
     print(f"River evidence API on http://{args.host}:{server.server_address[1]} "
           "(Ctrl+C to stop)")
     try:

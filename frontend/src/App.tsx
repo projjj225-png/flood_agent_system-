@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { fetchExercise, fetchAnalysis, fetchMonitor, fetchHealth, POLL_SECONDS } from "./api";
-import type { AnalysisDoc, DashboardDoc, Mode, OperatingMode } from "./types";
+import type { AnalysisDoc, ApiHealth, DashboardDoc, Mode, OperatingMode } from "./types";
 import { fmtTime } from "./format";
 import { Badge, SimulatedBanner } from "./components/common";
 import { LiveSimulationPanel } from "./components/simulation";
@@ -79,6 +79,7 @@ export default function App() {
     return ()=>window.removeEventListener("hashchange",route)
   },[mode]);
   const [online,setOnline] = useState<boolean|null>(null);
+  const [serviceHealth,setServiceHealth] = useState<ApiHealth|null>(null);
   const [load,setLoad] = useState<Load>({doc:null,error:null,loading:true,failedAt:null});
   const [analysis,setAnalysis] = useState<AnalysisDoc|null>(null);
   const [error,setError] = useState("");
@@ -96,15 +97,15 @@ export default function App() {
       finally { busy=false; }
     }
     function research() {
-      void fetchHealth(c.signal).then(setOnline).catch(()=>setOnline(false));
+      void fetchHealth(c.signal).then(h=>{setOnline(h.reachable);setServiceHealth(h)}).catch(()=>{setOnline(false);setServiceHealth(null)});
       void fetchAnalysis(c.signal).then(r=>{
         if (r.ok) { setAnalysis(r.value); setError(""); }
         else {setAnalysis(null); setError(r.error);}
       }).catch(()=>{if(!c.signal.aborted){setAnalysis(null);setError("Historical evaluation unavailable")}});
     }
     const initial = window.setTimeout(()=>{research(); void refresh();},0);
-    const timer = window.setInterval(()=>{void refresh(); void fetchHealth(c.signal).then(setOnline).catch(()=>setOnline(false));},POLL_SECONDS*1000);
+    const timer = window.setInterval(()=>{void refresh(); void fetchHealth(c.signal).then(h=>{setOnline(h.reachable);setServiceHealth(h)}).catch(()=>{setOnline(false);setServiceHealth(null)})},POLL_SECONDS*1000);
     return ()=>{c.abort(); window.clearTimeout(initial); window.clearInterval(timer);};
   },[revision,mode]);
-  return <Command key={mode+(load.doc?.observation?.source_type??load.doc?.exercise?.id??"")} mode={mode} demo={mode!=="real"} changeMode={(next)=>{setLoad({doc:null,error:null,loading:true,failedAt:null});switchMode(next)}} doc={load.doc} online={online} analysis={analysis} error={load.error || (load.doc?"Unexpected monitoring mode":"")} researchError={error} refresh={()=>reload(v=>v+1)}/>;
+  return <Command key={mode+(load.doc?.observation?.source_type??load.doc?.exercise?.id??"")} mode={mode} demo={mode!=="real"} changeMode={(next)=>{setLoad({doc:null,error:null,loading:true,failedAt:null});switchMode(next)}} doc={load.doc} online={online} serviceHealth={serviceHealth} analysis={analysis} error={load.error || (load.doc?"Unexpected monitoring mode":"")} researchError={error} refresh={()=>reload(v=>v+1)}/>;
 }

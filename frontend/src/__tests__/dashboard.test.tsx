@@ -1,8 +1,8 @@
 // Frontend tests. Fixtures are real output of the Python adapter
 // (src/dashboard_service.py) generated offline; see README.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { parseAnalysis, parseDashboard, parseSequence } from "../api";
+import { fetchHealth, parseAnalysis, parseDashboard, parseSequence } from "../api";
 import { AnalysisSections, DataSourcesStrip } from "../components/analysis";
 import type { AnalysisDoc } from "../types";
 import analysisReal from "./fixtures/analysis_real.json";
@@ -30,6 +30,28 @@ const render = (doc: unknown) => {
   return renderToStaticMarkup(<Dashboard doc={parsed.value} />);
 };
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+it("keeps API connectivity separate from monitoring and gauge health", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({status:"ok", api_status:"CONNECTED", monitoring:{
+      scheduler_status:"RUNNING", snapshot_status:"AVAILABLE", gauge:{
+        status:"STALE", reason:"Last verified observation is outside the freshness limit.",
+        last_valid_observation_at:"2026-12-26T08:00:00+00:00",
+        next_retry_at:"2026-12-26T13:00:00+00:00",
+      },
+    }}),
+  }));
+  try {
+    const health = await fetchHealth(new AbortController().signal);
+    expect(health.reachable).toBe(true);
+    expect(health.monitoring?.scheduler_status).toBe("RUNNING");
+    expect(health.monitoring?.gauge?.status).toBe("STALE");
+    expect(health.monitoring?.gauge?.last_valid_observation_at).toBe("2026-12-26T08:00:00+00:00");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 describe("response validation", () => {
   it("accepts real backend documents", () => {

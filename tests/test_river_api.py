@@ -4,10 +4,12 @@ import json
 import threading
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
-from src.river_api import EvidenceProvider, create_server
+from src.river_api import EvidenceProvider, create_server, health_document, start_monitoring
 from tests.nwdp_fixtures import FakeSession
 from tests.test_river_service import clean_live_session, make_service
 
@@ -37,6 +39,66 @@ def test_health(api):
     base, _ = api
     status, _, body = get(base + "/health")
     assert status == 200 and body["status"] == "ok"
+
+
+def test_health_separates_api_scheduler_and_gauge_freshness():
+    now = datetime(2026, 12, 26, 12, tzinfo=timezone.utc)
+    ist = timezone(timedelta(hours=5, minutes=30))
+    observed = (now - timedelta(hours=4)).astimezone(ist).isoformat()
+    jobs = SimpleNamespace(
+        guard=threading.RLock(), health={"NWDP": {"status": "OK", "attempt": now.isoformat(),
+            "success": now.isoformat(), "next": (now + timedelta(minutes=20)).isoformat()}},
+        last_gauge={"observed_at": observed}, monitor=SimpleNamespace(doc={}),
+        started=True, stopped=threading.Event(), clock=lambda: now,
+        dashboard=SimpleNamespace(service=SimpleNamespace(config={"max_age_hours": 3.0})),
+    )
+    dashboard = SimpleNamespace(continuous=jobs)
+    body = health_document(dashboard)
+    assert body["api_status"] == "CONNECTED"
+    assert body["monitoring"]["scheduler_status"] == "RUNNING"
+    assert body["monitoring"]["gauge"]["status"] == "STALE"
+    assert body["monitoring"]["gauge"]["last_valid_observation_at"] == (now - timedelta(hours=4)).isoformat()
+    assert "4.00 h old" in body["monitoring"]["gauge"]["reason"]
+    assert body["monitoring"]["gauge"]["next_retry_at"] == (now + timedelta(minutes=20)).isoformat()
+
+    jobs.last_gauge = {"observed_at": (now - timedelta(hours=2)).astimezone(ist).isoformat()}
+    assert health_document(dashboard)["monitoring"]["gauge"]["status"] == "OK"
+
+    jobs.last_gauge = {}
+    jobs.health["NWDP"] = {"status": "UNAVAILABLE", "reason": "Provider request failed.",
+                            "next": (now + timedelta(minutes=5)).isoformat()}
+    missing = health_document(dashboard)["monitoring"]["gauge"]
+    assert missing["status"] == "UNAVAILABLE"
+    assert missing["reason"] == "Provider request failed."
+    assert missing["last_valid_observation_at"] is None
+    assert missing["next_retry_at"] == (now + timedelta(minutes=5)).isoformat()
+
+
+def test_monitoring_startup_is_not_tied_to_loopback_bind(monkeypatch):
+    from src import continuous
+    started = []
+
+    class FakeContinuous:
+        def __init__(self, dashboard):
+            self.dashboard = dashboard
+        def start(self):
+            started.append(self.dashboard)
+
+    monkeypatch.setattr(continuous, "Continuous", FakeContinuous)
+    service = SimpleNamespace(resolve_path=lambda path: path)
+    dashboard = SimpleNamespace()
+    start_monitoring(dashboard, service)
+    assert started == [dashboard]
+    assert dashboard.live_archive == "outputs/live/dashboard.jsonl"
+
+    class FailingContinuous(FakeContinuous):
+        def start(self):
+            raise RuntimeError("lock unavailable")
+
+    monkeypatch.setattr(continuous, "Continuous", FailingContinuous)
+    failed = SimpleNamespace()
+    start_monitoring(failed, service)
+    assert health_document(failed)["monitoring"]["scheduler_status"] == "START_FAILED"
 
 
 def test_evidence_live_and_cache(api):
